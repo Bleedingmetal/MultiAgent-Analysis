@@ -42,6 +42,8 @@ class LLMResult:
     # Number of API round trips (>1 when tools were used)
     calls: int = 1
     tool_calls: list[ToolCallRecord] = field(default_factory=list)
+    # The text stopped at the output limit (max_tokens) instead of finishing
+    cut_off: bool = False
 
 
 ToolExecutor = Callable[[str, dict[str, Any]], str]
@@ -50,6 +52,14 @@ ToolExecutor = Callable[[str, dict[str, Any]], str]
 # the tool list and the latest message are marked so each turn only pays full price
 # for what is new. OpenAI caches automatically and just reports the cached count.
 CACHE: dict[str, str] = {"type": "ephemeral"}
+
+# Sent before the last round of a tool loop, which allows no tool calls. Without it the
+# model, mid-research, writes what it plans to do next and that text became the answer
+# (FAB: "Now I'll compute the ratios.", scored 0).
+FINAL_ROUND_NOTE = (
+    "You have used all your tool calls. Do not plan further steps: write your final answer "
+    "now from what you have found, in the required format. Say briefly what you could not verify."
+)
 
 
 def anthropic_usage(usage) -> tuple[int, int, int]:
@@ -241,6 +251,7 @@ def _openai_turn(
         # Last round: force a text answer instead of another tool call
         if tools and step == max_tool_steps:
             kwargs["tool_choice"] = "none"
+            messages.append({"role": "user", "content": FINAL_ROUND_NOTE})
         if before_call:
             before_call()
         resp = client.chat.completions.create(messages=messages, **kwargs)
@@ -253,6 +264,7 @@ def _openai_turn(
         calls = msg.tool_calls or []
         if not calls:
             out.text = (msg.content or "").strip()
+            out.cut_off = resp.choices[0].finish_reason == "length"
             return out
         messages.append(
             {
@@ -341,13 +353,18 @@ def _anthropic_turn(
             if not text and resp.stop_reason == "refusal":
                 raise RuntimeError(f"{model} declined the request (stop_reason=refusal).")
             out.text = text
+            out.cut_off = resp.stop_reason == "max_tokens"
             return out
         messages.append({"role": "assistant", "content": resp.content})
-        results = []
+        results: list[dict[str, Any]] = []
         for b in uses:
             args = dict(b.input) if isinstance(b.input, dict) else {}
             result = tool_executor(b.name, args)  # type: ignore[misc]
             out.tool_calls.append(ToolCallRecord(b.name, args, result))
             results.append({"type": "tool_result", "tool_use_id": b.id, "content": result})
+        if step + 1 == max_tool_steps:
+            # The next round is the last and allows no tools: say so, or the model writes
+            # its next plan ("Now I'll compute the ratios.") and that becomes the answer
+            results.append({"type": "text", "text": FINAL_ROUND_NOTE})
         messages.append({"role": "user", "content": results})
     return out

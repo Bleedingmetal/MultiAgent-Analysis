@@ -109,6 +109,9 @@ def _settings() -> dict:
         # Characters of a long filing one retrieve_information call may read (~25K tokens)
         "fab_retrieval_chars": int(os.getenv("FAB_RETRIEVAL_CHARS", "100000")),
         "fab_max_tool_steps": int(os.getenv("FAB_MAX_TOOL_STEPS", "16")),
+        # Output allowance per FAB agent call. Haiku thinks before it answers and both come out
+        # of this; at 4,000 long analyses were cut off mid-sentence. Only tokens used are billed.
+        "fab_max_output_tokens": int(os.getenv("FAB_MAX_OUTPUT_TOKENS", "16000")),
         "fab_max_llm_calls": int(os.getenv("FAB_MAX_LLM_CALLS", "80")),
         # Per-question cost cap for FAB (multi-agent research reads several filings per agent)
         "fab_max_run_cost_usd": float(os.getenv("FAB_MAX_RUN_COST_USD", "0.30")),

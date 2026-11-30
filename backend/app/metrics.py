@@ -79,9 +79,11 @@ def condition_key(run: RunResult) -> tuple:
     scopes = sorted({s.tool_scope for s in run.steps or [] if getattr(s, "tool_scope", None)})
     if scopes:
         system_prompt = json.dumps([system_prompt, scopes])
-    reads = (run.evaluation or {}).get("retrieval_chars") if isinstance(run.evaluation, dict) else None
-    if reads:
-        system_prompt = json.dumps([system_prompt, {"retrieval_chars": reads}])
+    from app.lab import _fab_harness  # the same rule the Lab uses
+
+    harness = _fab_harness(run.evaluation)
+    if harness:
+        system_prompt = json.dumps([system_prompt, harness])
     return (
         run.benchmark_id,
         run.configuration_id,

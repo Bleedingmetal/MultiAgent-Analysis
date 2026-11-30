@@ -119,6 +119,89 @@ class RelevantSliceTests(unittest.TestCase):
         self.assertEqual(fab_tools._relevant_slice("short doc", "anything", 8_000), "short doc")
 
 
+class CutOffAnswerTests(unittest.TestCase):
+    """FAB answers that ended mid-sentence: the step limit and the output limit."""
+
+    def loop(self, replies, max_tool_steps):
+        from types import SimpleNamespace
+        from app import llm
+        from app.llm import ToolSpec
+
+        sent = []
+        replies = iter(replies)
+
+        def create(**kw):
+            sent.append(json_copy(kw["messages"]))
+            return next(replies)
+
+        client = SimpleNamespace(messages=SimpleNamespace(create=create))
+        with mock.patch.object(llm, "_anthropic_client", return_value=client):
+            out = llm._anthropic_turn("claude-haiku-5-5", "sys", "q", 0.0, 1000,
+                                      [ToolSpec(name="calculator", description="c", parameters={"type": "object"})],
+                                      lambda n, a: "42", max_tool_steps, None)
+        return out, sent
+
+    @staticmethod
+    def reply(stop, *, tool=False, text=""):
+        from types import SimpleNamespace
+
+        usage = SimpleNamespace(input_tokens=10, cache_read_input_tokens=0, cache_creation_input_tokens=0, output_tokens=5)
+        content = [SimpleNamespace(type="text", text=text)] if text else []
+        if tool:
+            content.append(SimpleNamespace(type="tool_use", id="t1", name="calculator", input={"expression": "6*7"}))
+        return SimpleNamespace(stop_reason=stop, usage=usage, content=content)
+
+    def test_the_last_round_is_told_to_answer_now(self):
+        out, sent = self.loop([self.reply("tool_use", tool=True), self.reply("tool_use", tool=True),
+                               self.reply("end_turn", text="Final answer: 42")], max_tool_steps=2)
+        self.assertEqual(out.text, "Final answer: 42")
+        last_user = sent[-1][-1]["content"]
+        self.assertEqual(last_user[-1]["text"], llm_module().FINAL_ROUND_NOTE)
+        # Earlier rounds carry no such note
+        self.assertFalse(any(b.get("type") == "text" for b in sent[1][-1]["content"]))
+
+    def test_an_answer_stopped_by_the_output_limit_is_flagged(self):
+        out, _ = self.loop([self.reply("max_tokens", text="The FY2024 and F")], max_tool_steps=4)
+        self.assertTrue(out.cut_off)
+        out, _ = self.loop([self.reply("end_turn", text="Final answer: 1")], max_tool_steps=4)
+        self.assertFalse(out.cut_off)
+
+    def test_fab_calls_get_the_larger_output_allowance(self):
+        seen = []
+
+        def fake(*, max_tokens=None, before_call=None, **_):
+            seen.append(max_tokens)
+            return LLMResult(text="Final answer: 1", prompt_tokens=10, completion_tokens=5, cost_usd=0.001)
+
+        with mock.patch.object(pipeline, "complete", side_effect=fake), \
+             mock.patch.object(pipeline, "require_provider"), \
+             mock.patch.object(fab_tools, "available_tools", return_value=sorted(FULL)):
+            pipeline.PipelineRun(TEMPLATES["single-agent"], FAB_TASK, meter=RunMeter()).run()
+        from app.config import settings
+
+        self.assertEqual(seen, [settings()["fab_max_output_tokens"]])
+
+    def test_the_output_allowance_is_part_of_the_setup(self):
+        from app import lab
+
+        self.assertEqual(lab._fab_harness({"retrieval_chars": 100_000}), {"retrieval_chars": 100_000})
+        self.assertEqual(lab._fab_harness({"retrieval_chars": 100_000, "max_output_tokens": 16_000}),
+                         {"retrieval_chars": 100_000, "max_output_tokens": 16_000})
+        self.assertEqual(lab._fab_harness(None), {})
+
+
+def json_copy(value):
+    import copy
+
+    return copy.deepcopy(value)
+
+
+def llm_module():
+    from app import llm
+
+    return llm
+
+
 class CachingTests(unittest.TestCase):
     """Anthropic calls: one-shot prompts are not marked, tool loops cache their history."""
 

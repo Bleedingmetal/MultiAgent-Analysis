@@ -149,6 +149,16 @@ def _digest(value: Any) -> str:
 _PROMPT_CACHE: dict[tuple[str, float], str] = {}
 
 
+FAB_HARNESS_KEYS = ("retrieval_chars", "max_output_tokens")
+
+
+def _fab_harness(evaluation: Any) -> dict[str, Any]:
+    """FAB harness settings a run recorded (how much of a filing a read saw, the output
+    allowance). Part of the setup; runs that recorded none keep their old key."""
+    ev = evaluation if isinstance(evaluation, dict) else {}
+    return {k: ev[k] for k in FAB_HARNESS_KEYS if ev.get(k)}
+
+
 def _sent_prompt(b: BatchRun) -> str:
     """A digest of the system prompt the run actually sent (the app adds the task's own
     instructions at run time, so it is not in the saved configuration). Read from the
@@ -174,9 +184,9 @@ def _sent_prompt(b: BatchRun) -> str:
                     if scopes:
                         prompt = json.dumps([prompt, scopes])
                     # So is how much of a filing each FAB read saw (FAB_RETRIEVAL_CHARS)
-                    reads = (run.get("evaluation") or {}).get("retrieval_chars")
-                    if reads:
-                        prompt = json.dumps([prompt, {"retrieval_chars": reads}])
+                    harness = _fab_harness(run.get("evaluation"))
+                    if harness:
+                        prompt = json.dumps([prompt, harness])
                     break
         _PROMPT_CACHE[(b.id, stamp)] = _digest(prompt)
     return _PROMPT_CACHE[(b.id, stamp)]

@@ -302,13 +302,16 @@ class PipelineRun:
         tools = self.tools if use_tools else []
         if tool_names is not None:
             tools = [t for t in tools if t.name in tool_names]
+        max_tokens = spec.max_tokens
+        if self.fab:
+            max_tokens = max(max_tokens or 0, self.s["fab_max_output_tokens"])
         result = complete(
             provider=spec.provider,
             model=spec.model,
             system=system,
             user=user,
             temperature=spec.temperature,
-            max_tokens=spec.max_tokens,
+            max_tokens=max_tokens,
             tools=tools or None,
             tool_executor=self.tool_executor if tools else None,
             max_tool_steps=self.max_tool_steps,
@@ -341,6 +344,8 @@ class PipelineRun:
             cost_usd=round(result.cost_usd, 6),
             latency_sec=round(time.perf_counter() - t0, 3),
             tool_scope=NOTES_SCOPE if tool_names is not None else None,
+            # Shown on the trace: the text stopped at the output limit, not where the model ended it
+            decision={"cut_off": True} if result.cut_off else None,
         )
         self._record(step)
         return result, step
@@ -700,6 +705,9 @@ def run_pipeline(
 
         # How much of a filing each read saw: part of the run's setup (app.lab.setup_key)
         evaluation["retrieval_chars"] = retrieval_chars()
+        # Also part of the setup: the output allowance and the "write your answer now" note
+        # before the last tool round. Runs before them could end mid-sentence.
+        evaluation["max_output_tokens"] = settings()["fab_max_output_tokens"]
         grading_cost = evaluation["grading_cost_usd"]
         if "error" not in evaluation:
             score = evaluation["partial_credit"]
@@ -709,6 +717,8 @@ def run_pipeline(
                 f"{evaluation['criteria_total']} criteria"
                 + ("; a must-pass criterion failed" if evaluation["dealbreaker_failed"] else "")
                 + ("; the answer hedges" if evaluation["hedged"] else "")
+                + ("; the answer was cut off at the output limit"
+                   if any((s.decision or {}).get("cut_off") for s in run.steps if s.node_id == final.node.id) else "")
                 + ". Approximate jury, not the official one."
             )
         else:
