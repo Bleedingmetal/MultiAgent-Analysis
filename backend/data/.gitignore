@@ -6,6 +6,8 @@ tau2/
 runs/history.jsonl
 batches/
 runs/spend.json
+# Text of filed SEC documents FAB has read (app.benchmarks.fab_tools.page_text)
+cache/
 fab/v2.1/public.csv
 
 # Which configurations are hidden from the Overview (per machine)

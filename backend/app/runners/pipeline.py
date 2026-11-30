@@ -67,6 +67,20 @@ INTERMEDIATE_NOTE = (
     "not shown to the user. Do your part thoroughly and state any figures you rely on. "
     "Write your working as short numbered steps, each on its own line."
 )
+# FAB chains: the first stage researches, later stages work from its notes with only the
+# calculator, so no stage repeats the searching, downloading and reading of filings (the
+# slowest and costliest part of a FAB answer: a trial that let later stages re-read the
+# saved filings re-read as much as before).
+FAB_NOTES_TOOLS = ("calculator",)
+FAB_RESEARCH_NOTE = (
+    "Later agents cannot open filings; they work from your notes. "
+    "For each figure you used, give its value, period and source."
+)
+FAB_NOTES_NOTE = (
+    "The research is done: work from the previous agent's notes. You cannot search, "
+    "download or read filings; use the calculator to check or compute."
+)
+NOTES_SCOPE = "notes-only"
 WORKER_NOTE = (
     "You are one of several parallel workers. Your output will be combined with the other "
     "workers' outputs by an aggregator. Focus on your assignment and write your "
@@ -279,11 +293,15 @@ class PipelineRun:
         *,
         round_: int = 1,
         use_tools: bool = False,
+        tool_names: tuple[str, ...] | None = None,
     ) -> tuple[LLMResult, TraceStep]:
         spec = self.spec_for(node)
         t0 = time.perf_counter()
         if self.fab:
             self.fab.take_cost()  # retrieval spend is counted per agent turn
+        tools = self.tools if use_tools else []
+        if tool_names is not None:
+            tools = [t for t in tools if t.name in tool_names]
         result = complete(
             provider=spec.provider,
             model=spec.model,
@@ -291,8 +309,8 @@ class PipelineRun:
             user=user,
             temperature=spec.temperature,
             max_tokens=spec.max_tokens,
-            tools=self.tools if use_tools and self.tools else None,
-            tool_executor=self.tool_executor if use_tools and self.tools else None,
+            tools=tools or None,
+            tool_executor=self.tool_executor if tools else None,
             max_tool_steps=self.max_tool_steps,
             before_call=self.meter.before_call,
         )
@@ -319,8 +337,10 @@ class PipelineRun:
             llm_calls=result.calls,
             prompt_tokens=result.prompt_tokens,
             completion_tokens=result.completion_tokens,
+            cached_tokens=result.cache_read_tokens,
             cost_usd=round(result.cost_usd, 6),
             latency_sec=round(time.perf_counter() - t0, 3),
+            tool_scope=NOTES_SCOPE if tool_names is not None else None,
         )
         self._record(step)
         return result, step
@@ -369,9 +389,15 @@ class PipelineRun:
         worker: bool = False,
         feedback: tuple[str, str] | None = None,
         round_: int = 1,
+        notes_only: bool = False,
     ) -> Output:
-        """Agent or aggregator: produce text from the task plus upstream outputs."""
+        """Agent or aggregator: produce text from the task plus upstream outputs.
+
+        notes_only (FAB chains, after the first stage): work from the previous agent's
+        notes and the documents already saved, without searching or downloading.
+        """
         is_agg = node.type == "aggregator"
+        notes_only = notes_only and bool(self.fab) and not is_agg
         spec = self.spec_for(node)
         base = spec.system_prompt or (
             f"{AGGREGATOR_SYSTEM}\n\n{self.dataset_prompt}" if is_agg else self.dataset_prompt
@@ -380,7 +406,10 @@ class PipelineRun:
         parts = [self._role_block(node)]
         if subtask:
             parts.append(f"Your assigned subtask:\n{subtask}")
-        parts.append(self._prior_work(inputs))
+        # The notes are all a notes-only stage has, so they are passed on in full (up to a cap)
+        parts.append(self._prior_work(inputs, limit=12_000 if notes_only else 2500))
+        if notes_only:
+            parts.append(FAB_NOTES_NOTE)
         if feedback:
             prev, fb = feedback
             parts.append(
@@ -391,6 +420,9 @@ class PipelineRun:
             parts.append(self.final_format)
         else:
             parts.append(WORKER_NOTE if worker else INTERMEDIATE_NOTE)
+            # Its output feeds a later stage, which (in a chain) will not research again
+            if self.fab and not worker and not notes_only and not is_agg:
+                parts.append(FAB_RESEARCH_NOTE)
         user = self._task_prompt("\n\n".join(p for p in parts if p))
         result, _ = self._call(
             node,
@@ -399,6 +431,7 @@ class PipelineRun:
             user,
             round_=round_,
             use_tools=not is_agg,
+            tool_names=FAB_NOTES_TOOLS if notes_only else None,
         )
         return Output(
             node=node,
@@ -406,7 +439,7 @@ class PipelineRun:
             round=round_,
             revise=lambda prev, fb: self.run_producer(
                 node, inputs, subtask=subtask, worker=worker,
-                feedback=(prev, fb), round_=round_ + 1,
+                feedback=(prev, fb), round_=round_ + 1, notes_only=notes_only,
             ),
         )
 
@@ -556,11 +589,12 @@ class PipelineRun:
                 outputs = [f.result() for f in futures]
             return self._apply_evaluators(evaluators, outputs)
 
-        # Sequential chain; evaluators gate whatever precedes them
+        # Sequential chain; evaluators gate whatever precedes them. In FAB, a stage that
+        # receives an earlier agent's work does not research again (see FAB_NOTES_TOOLS).
         current = inputs
         for node in nodes:
             if node.type in {"model", "aggregator"}:
-                current = [self.run_producer(node, current)]
+                current = [self.run_producer(node, current, notes_only=bool(current))]
             elif node.type == "evaluator":
                 current = [self.run_evaluator(node, o) for o in current]
         return current
@@ -662,6 +696,10 @@ def run_pipeline(
             task.question, final.text, task.metadata["rubric"], meter=meter,
             version=task.metadata.get("fab_version", "2.1"), commit=task.metadata.get("fab_commit"),
         )
+        from app.benchmarks.fab_tools import retrieval_chars
+
+        # How much of a filing each read saw: part of the run's setup (app.lab.setup_key)
+        evaluation["retrieval_chars"] = retrieval_chars()
         grading_cost = evaluation["grading_cost_usd"]
         if "error" not in evaluation:
             score = evaluation["partial_credit"]

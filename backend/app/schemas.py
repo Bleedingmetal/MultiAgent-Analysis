@@ -186,6 +186,9 @@ class TraceStep(BaseModel):
     cached_tokens: int = 0
     cost_usd: float = 0.0
     latency_sec: float = 0.0
+    # Set when the step was offered only some of the run's tools ("notes-only": a FAB chain
+    # stage working from the first stage's research). Part of the run's setup.
+    tool_scope: str | None = None
 
 
 class RunResult(BaseModel):

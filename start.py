@@ -182,9 +182,9 @@ def main() -> int:
            "NEXT_PUBLIC_API_URL": f"http://localhost:{backend_port}"}
     # --reload-dir app: only our code triggers a restart, not files the benchmark
     # packages write inside the venv. --timeout-graceful-shutdown: on a reload, stop waiting
-    # for open browser connections after 3s; without it a code change could hang the old
-    # worker on "Reloading..." forever (seen on Windows)
-    backend = spawn([str(PY), "-m", "uvicorn", "app.main:app", "--reload", "--reload-dir", "app",
+    # for open browser connections after 3s. scripts.serve is uvicorn with a reload that
+    # works on Windows (no console-wide Ctrl+C, no endless wait; see that file).
+    backend = spawn([str(PY), "-m", "scripts.serve", "app.main:app", "--reload", "--reload-dir", "app",
                      "--timeout-graceful-shutdown", "3",
                      "--port", str(backend_port)], BACKEND, env)
     frontend = spawn([npm, "run", "dev", "--", "--port", str(frontend_port)], FRONTEND, env)

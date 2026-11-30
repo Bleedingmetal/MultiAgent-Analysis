@@ -109,8 +109,63 @@ class ConversationAgentTests(unittest.TestCase):
         self.assertEqual(reply.text, "Could you share your zip code?")
         self.assertEqual([s.node_id for s in agent.trace.steps], ["a", "b"])
         self.assertTrue(agent.trace.steps[0].decision["private_notes"])
-        self.assertIn("Verify identity first", model.calls[1]["system"])
+        # The notes go after the conversation, not into the (cached) system prompt
+        self.assertIn("Verify identity first", model.calls[1]["trailer"])
+        self.assertNotIn("Verify identity first", model.calls[1]["system"])
         self.assertEqual(model.calls[1]["tools"], TOOLS)
+        # The note-writer's transcript is never sent again, so it isn't marked for caching
+        self.assertFalse(model.calls[0]["cache_last"])
+
+    def test_chain_speaker_keeps_one_system_prompt_as_the_notes_change(self):
+        nodes = [
+            {"id": "a", "name": "Researcher", "type": "model", "layerId": "L", "order": 0,
+             "modelSettings": {"provider": "openai", "model": "gpt-4o-mini"}},
+            {"id": "b", "name": "Responder", "type": "model", "layerId": "L", "order": 1,
+             "modelSettings": {"provider": "openai", "model": "gpt-4o-mini"}},
+        ]
+        model = ScriptedModel([text("1. Verify identity."), text("Your zip code?"),
+                               text("2. Identity verified; look up the order."), text("Thanks, one moment.")])
+        with mock.patch.object(conv, "chat_turn", model):
+            agent = ConversationAgent(config("prompt-chaining", nodes), "policy", mode="prompt-chain", meter=spend_guard.RunMeter())
+            wire = [{"role": "user", "content": "Cancel my order"}]
+            r1 = agent.respond(wire, TOOLS)
+            wire += [{"role": "assistant", "content": r1.text}, {"role": "user", "content": "12345"}]
+            agent.respond(wire, TOOLS)
+        speaker = [c for c in model.calls if c.get("tools")]
+        self.assertEqual(len(speaker), 2)
+        self.assertEqual(speaker[0]["system"], speaker[1]["system"])
+        self.assertNotEqual(speaker[0]["trailer"], speaker[1]["trailer"])
+
+
+class AnthropicWireTests(unittest.TestCase):
+    """What llm_turn sends to Claude: cache markers and where a trailer goes."""
+
+    def send(self, messages, **kw):
+        from types import SimpleNamespace
+        from app import llm_turn
+
+        sent = []
+        usage = SimpleNamespace(input_tokens=10, cache_read_input_tokens=0, cache_creation_input_tokens=0, output_tokens=5)
+        reply = SimpleNamespace(usage=usage, content=[SimpleNamespace(type="text", text="ok")])
+        client = SimpleNamespace(messages=SimpleNamespace(create=lambda **k: sent.append(k) or reply))
+        with mock.patch.object(llm_turn, "_anthropic_client", return_value=client):
+            llm_turn._anthropic_turn("claude-haiku-5-5", "policy", messages, TOOLS, 0.0, 1000, **kw)
+        return sent[0]["messages"]
+
+    def test_trailer_comes_after_the_cached_conversation(self):
+        msgs = self.send([{"role": "user", "content": "Cancel my order"}], trailer="Notes: verify identity")
+        last = msgs[-1]["content"]
+        self.assertEqual(last[0]["text"], "Cancel my order")
+        self.assertIn("cache_control", last[0])
+        self.assertEqual(last[1], {"type": "text", "text": "Notes: verify identity"})
+
+    def test_a_one_off_message_is_not_marked(self):
+        msgs = self.send([{"role": "user", "content": "transcript"}], cache_last=False)
+        self.assertNotIn("cache_control", msgs[-1]["content"][0])
+
+    def test_without_a_trailer_the_latest_message_is_marked_as_before(self):
+        msgs = self.send([{"role": "user", "content": "hi"}])
+        self.assertEqual(msgs, [{"role": "user", "content": [{"type": "text", "text": "hi", "cache_control": {"type": "ephemeral"}}]}])
 
 
 class DbChangesTests(unittest.TestCase):

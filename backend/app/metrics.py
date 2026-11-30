@@ -74,6 +74,14 @@ def condition_key(run: RunResult) -> tuple:
     layout = {k: config.get(k) for k in ("architecture", "nodes", "edges", "layers")}
     first = run.steps[0] if run.steps else None
     system_prompt = getattr(first, "system_prompt", None) or run.system_prompt or ""
+    # As app.lab.setup_key: stages offered fewer tools make a different setup; runs
+    # without any keep their old key
+    scopes = sorted({s.tool_scope for s in run.steps or [] if getattr(s, "tool_scope", None)})
+    if scopes:
+        system_prompt = json.dumps([system_prompt, scopes])
+    reads = (run.evaluation or {}).get("retrieval_chars") if isinstance(run.evaluation, dict) else None
+    if reads:
+        system_prompt = json.dumps([system_prompt, {"retrieval_chars": reads}])
     return (
         run.benchmark_id,
         run.configuration_id,

@@ -17,7 +17,9 @@ if not PY.exists():
 
 raise SystemExit(
     subprocess.call(
-        [str(PY), "-m", "uvicorn", "app.main:app", "--reload", "--reload-dir", "app", "--port", "8000"],
+        # scripts.serve: uvicorn with a reload that works on Windows
+        [str(PY), "-m", "scripts.serve", "app.main:app", "--reload", "--reload-dir", "app",
+         "--timeout-graceful-shutdown", "3", "--port", "8000"],
         cwd=BACKEND,
         env={**os.environ, "PYTHONUTF8": "1"},
     )

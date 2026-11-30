@@ -106,6 +106,8 @@ def _settings() -> dict:
             m.strip() for m in os.getenv("FAB_JUDGE_MODELS", "claude-haiku-5-5").split(",") if m.strip()
         ],
         "fab_retrieval_model": os.getenv("FAB_RETRIEVAL_MODEL", "claude-haiku-5-5"),
+        # Characters of a long filing one retrieve_information call may read (~25K tokens)
+        "fab_retrieval_chars": int(os.getenv("FAB_RETRIEVAL_CHARS", "100000")),
         "fab_max_tool_steps": int(os.getenv("FAB_MAX_TOOL_STEPS", "16")),
         "fab_max_llm_calls": int(os.getenv("FAB_MAX_LLM_CALLS", "80")),
         # Per-question cost cap for FAB (multi-agent research reads several filings per agent)

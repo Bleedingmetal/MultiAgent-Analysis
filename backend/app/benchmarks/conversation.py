@@ -32,6 +32,11 @@ AGENT_INSTRUCTION = (
     "tool calls, not both. Follow the policy exactly; never invent order, product or "
     "user details: look them up with the tools."
 )
+NOTES_HEADING = "Notes from your colleagues on this conversation so far:"
+NOTE_TASK = (
+    "You do not talk to the customer. Write 2-4 short numbered notes for the agent who will: "
+    "what the customer needs, what the policy requires, what to check or do next."
+)
 
 
 @dataclass
@@ -162,19 +167,25 @@ class ConversationAgent:
                 self.notes = notes
             notes = self.notes
             speaker = self.agents[-1]
-        extra = f"Notes from your colleagues on this conversation so far:\n{notes}" if notes else ""
-        system = self._system(speaker, extra)
+        # The notes change whenever the customer speaks, so they go after the conversation,
+        # not into the system prompt: there they made every turn re-read the whole policy
+        # and conversation at full price (a chain's speaker was about 50% cached, against
+        # about 99% for a single agent).
+        trailer = f"{NOTES_HEADING}\n{notes}" if notes else None
+        system = self._system(speaker)
         t0 = time.perf_counter()
         self.meter.before_call()
         result = chat_turn(provider=speaker.provider, model=speaker.model, system=system,
-                           messages=wire, tools=tools, temperature=speaker.temperature)
+                           messages=wire, tools=tools, temperature=speaker.temperature, trailer=trailer)
         self.meter.add_cost(result.cost_usd)
         calls = result.tool_calls
         text = "" if calls else (result.text or "I'm sorry, could you say that again?")
         step = self.trace.record(TraceStep(
             index=0, node_id=speaker.node.id, node_name=speaker.node.name, node_type="model", kind="agent",
             provider=speaker.provider, model=speaker.model, system_prompt=system,
-            user_prompt=wire[-1].get("content") if wire and wire[-1]["role"] == "user" else None,
+            user_prompt=(wire[-1].get("content") if wire and wire[-1]["role"] == "user" else None)
+            if not trailer else "\n\n".join(x for x in [
+                wire[-1].get("content") if wire and wire[-1]["role"] == "user" else "", trailer] if x),
             output=text or (result.text or ""),
             tool_calls=[{"id": c.id, "name": c.name, "arguments": c.arguments, "result": None} for c in calls],
             llm_calls=1, prompt_tokens=result.prompt_tokens, completion_tokens=result.completion_tokens,
@@ -230,6 +241,7 @@ class ConversationAgent:
             decision={"route": chosen.node.id, "route_name": chosen.node.name, "reason": reason,
                       "fallback": choice not in {chosen.node.id, chosen.node.name}},
             llm_calls=1, prompt_tokens=result.prompt_tokens, completion_tokens=result.completion_tokens,
+            cached_tokens=result.cache_read_tokens,
             cost_usd=round(result.cost_usd, 6), latency_sec=round(time.perf_counter() - t0, 3),
         ))
         return chosen
@@ -238,22 +250,24 @@ class ConversationAgent:
         transcript = "\n".join(
             f"{m['role']}: {m.get('content') or json.dumps(m.get('tool_calls'))}" for m in wire[-12:]
         )
+        system = self._system(spec, NOTE_TASK)
+        user = f"Conversation so far:\n{transcript}\n\n" + (f"Earlier notes:\n{earlier}\n" if earlier else "")
         t0 = time.perf_counter()
         self.meter.before_call()
         result = chat_turn(
-            provider=spec.provider, model=spec.model,
-            system=self._system(spec, "You do not talk to the customer. Write 2-4 short numbered notes for the "
-                                      "agent who will: what the customer needs, what the policy requires, what to "
-                                      "check or do next."),
-            messages=[{"role": "user", "content": f"Conversation so far:\n{transcript}\n\n"
-                       + (f"Earlier notes:\n{earlier}\n" if earlier else "")}],
+            provider=spec.provider, model=spec.model, system=system,
+            messages=[{"role": "user", "content": user}],
             temperature=spec.temperature,
+            # The transcript differs every time: only the system prompt (policy) is reused
+            cache_last=False,
         )
         self.meter.add_cost(result.cost_usd)
         self.trace.record(TraceStep(
             index=0, node_id=spec.node.id, node_name=spec.node.name, node_type="model", kind="agent",
-            provider=spec.provider, model=spec.model, output=result.text, decision={"private_notes": True},
+            provider=spec.provider, model=spec.model, system_prompt=system, user_prompt=user,
+            output=result.text, decision={"private_notes": True},
             llm_calls=1, prompt_tokens=result.prompt_tokens, completion_tokens=result.completion_tokens,
+            cached_tokens=result.cache_read_tokens,
             cost_usd=round(result.cost_usd, 6), latency_sec=round(time.perf_counter() - t0, 3),
         ))
         return (earlier + "\n" if earlier else "") + f"[{spec.role}]\n{result.text}"

@@ -56,19 +56,27 @@ def chat_turn(
     tools: list[dict[str, Any]] | None = None,
     temperature: float = 0.0,
     max_tokens: int | None = None,
+    trailer: str | None = None,
+    cache_last: bool = True,
 ) -> TurnResult:
     """`messages` use OpenAI chat roles: user / assistant (with optional `tool_calls`
     as [{id, name, arguments: dict}]) / tool (with `tool_call_id`). `tools` are OpenAI
-    function schemas ({"type": "function", "function": {name, description, parameters}})."""
+    function schemas ({"type": "function", "function": {name, description, parameters}}).
+
+    `trailer`: text that changes from turn to turn (a prompt chain's notes), sent after
+    the conversation instead of in the system prompt, so the policy and the conversation
+    so far stay a cached prefix. `cache_last=False` for a message that is never sent
+    again: marking it would only pay the cache-write premium."""
     require_provider(provider, model)
     s = settings()
     max_tokens = max_tokens or s["max_completion_tokens"]
     if provider == "anthropic":
         result = _anthropic_turn(model, system, messages, tools or [], temperature,
-                                 max(max_tokens, s["anthropic_max_tokens"]))
+                                 max(max_tokens, s["anthropic_max_tokens"]), trailer, cache_last)
     else:
         client = _gemini_client() if provider == "google" else _openai_client()
-        result = _openai_turn(client, provider, model, system, messages, tools or [], temperature, max_tokens)
+        result = _openai_turn(client, provider, model, system, messages, tools or [], temperature, max_tokens,
+                              trailer)
     result.cost_usd = cost_usd(
         model, result.prompt_tokens, result.completion_tokens,
         cache_read_tokens=result.cache_read_tokens, cache_write_tokens=result.cache_write_tokens,
@@ -78,7 +86,8 @@ def chat_turn(
 
 # ---- OpenAI-compatible ---------------------------------------------------------------
 
-def _openai_turn(client, provider, model, system, messages, tools, temperature, max_tokens) -> TurnResult:
+def _openai_turn(client, provider, model, system, messages, tools, temperature, max_tokens,
+                 trailer=None) -> TurnResult:
     wire: list[dict[str, Any]] = [{"role": "system", "content": system}]
     for m in messages:
         if m["role"] == "assistant":
@@ -97,6 +106,9 @@ def _openai_turn(client, provider, model, system, messages, tools, temperature, 
             wire.append({"role": "tool", "tool_call_id": m["tool_call_id"], "content": m.get("content") or ""})
         else:
             wire.append({"role": "user", "content": m.get("content") or ""})
+    if trailer:
+        # After the conversation, so the cached prefix (system + history) is unchanged
+        wire.append({"role": "system", "content": trailer})
     kwargs: dict[str, Any] = {"model": model, "messages": wire}
     if provider == "openai":
         kwargs["max_completion_tokens"] = max_tokens
@@ -127,7 +139,8 @@ def _openai_turn(client, provider, model, system, messages, tools, temperature, 
 
 # ---- Anthropic -----------------------------------------------------------------------
 
-def _anthropic_turn(model, system, messages, tools, temperature, max_tokens) -> TurnResult:
+def _anthropic_turn(model, system, messages, tools, temperature, max_tokens, trailer=None,
+                    cache_last=True) -> TurnResult:
     client = _anthropic_client()
     wire: list[dict[str, Any]] = []
     for m in messages:
@@ -163,9 +176,15 @@ def _anthropic_turn(model, system, messages, tools, temperature, max_tokens) -> 
     # message, so each turn pays full price only for what was added since the last one.
     last = merged[-1]
     if isinstance(last["content"], str):
-        last["content"] = [{"type": "text", "text": last["content"], "cache_control": CACHE}]
-    elif last["content"]:
+        last["content"] = [{"type": "text", "text": last["content"]}]
+    if cache_last and last["content"]:
         last["content"][-1] = {**last["content"][-1], "cache_control": CACHE}
+    if trailer:
+        # After the marked block: it changes every turn, everything before it is reused
+        if last["role"] == "user":
+            last["content"].append({"type": "text", "text": trailer})
+        else:
+            merged.append({"role": "user", "content": [{"type": "text", "text": trailer}]})
     kwargs: dict[str, Any] = {
         "model": model,
         "system": [{"type": "text", "text": system, "cache_control": CACHE}],

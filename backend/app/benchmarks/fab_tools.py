@@ -16,7 +16,10 @@ price_history are offered only when TAVILY_API_KEY / TIINGO_API_KEY are set.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
+import os
 import re
 import threading
 import urllib.error
@@ -24,6 +27,7 @@ import urllib.parse
 import urllib.request
 from functools import lru_cache
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any
 
 from app.config import settings
@@ -32,8 +36,10 @@ from app.runners.tools import calculate
 
 # Kept small: tool results go back into the agent's context on every later step
 PREVIEW_CHARS = 1_500
-# What one retrieval call may read (~70K tokens; stays in Haiku's cheaper <=100K tier)
-RETRIEVAL_CHARS = 280_000
+# What one retrieval call may read of a long filing. It was 280K characters (~70K
+# tokens): three quarters of a FAB run's cost was these reads. FAB_RETRIEVAL_CHARS sets it.
+def retrieval_chars() -> int:
+    return settings()["fab_retrieval_chars"]
 MAX_PAGE_BYTES = 12_000_000
 _SEC_HOSTS = ("sec.gov", "www.sec.gov", "efts.sec.gov", "data.sec.gov")
 
@@ -48,6 +54,38 @@ def _get(url: str, *, timeout: int = 30, headers: dict[str, str] | None = None) 
     req = urllib.request.Request(url, headers={"User-Agent": _user_agent(), **(headers or {})})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read(MAX_PAGE_BYTES)
+
+
+# Filed documents under sec.gov/Archives never change once filed, so the text of each one
+# is kept on disk: passes, reruns and other questions on the same filing read it from here
+# instead of downloading several MB again. Other pages (search results, company pages, the
+# web) can change and are always fetched.
+PAGE_CACHE_DIR = Path(__file__).resolve().parents[2] / "data" / "cache" / "sec"
+
+
+def _archived(url: str) -> bool:
+    parts = urllib.parse.urlparse(url)
+    return parts.netloc.lower() in {"sec.gov", "www.sec.gov"} and parts.path.startswith("/Archives/")
+
+
+def page_text(url: str) -> str:
+    """A page as readable text; filed SEC documents come from the disk cache when there."""
+    if not _archived(url):
+        return html_to_text(_get(url, timeout=60).decode("utf-8", errors="replace"))
+    path = PAGE_CACHE_DIR / f"{hashlib.sha1(url.encode()).hexdigest()}.txt"
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        pass
+    text = html_to_text(_get(url, timeout=60).decode("utf-8", errors="replace"))
+    try:
+        PAGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{threading.get_ident()}.tmp")  # parallel agents may fetch the same filing
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass  # a cache that can't be written only costs a download next time
+    return text
 
 
 class _TextExtractor(HTMLParser):
@@ -290,15 +328,30 @@ def available_tools() -> list[str]:
 
 
 def _relevant_slice(text: str, prompt: str, budget: int) -> str:
-    """A long document cut to the passages that share the most words with the prompt."""
+    """A long document cut to the passages most relevant to the prompt, in document order.
+
+    Passages are ranked as a search engine ranks them (BM25-style): a word the prompt
+    shares with few passages ("goodwill", "2024", "WLFC") counts for much more than one
+    found everywhere ("total", "million", "from"), and repeating a word helps less each
+    time. Plain word counts let the common words decide, so the right table only made
+    the cut when the budget was large.
+    """
     if len(text) <= budget:
         return text
-    terms = {w for w in re.findall(r"[a-z0-9]{4,}", prompt.lower())}
+    terms = set(re.findall(r"[a-z0-9]{4,}", prompt.lower()))
     size = 4_000
     chunks = [(i, text[i : i + size]) for i in range(0, len(text), size)]
-    ranked = sorted(chunks, key=lambda c: -sum(c[1].lower().count(t) for t in terms))
+    lowered = [c.lower() for _, c in chunks]
+    counts = [{t: low.count(t) for t in terms} for low in lowered]
+    n = len(chunks)
+    idf = {t: math.log(1 + n / (1 + sum(1 for c in counts if c[t]))) for t in terms}
+
+    def score(j: int) -> float:
+        return sum(idf[t] * tf / (tf + 1.2) for t, tf in counts[j].items() if tf)
+
+    ranked = sorted(range(n), key=lambda j: (-score(j), j))
     keep = sorted(ranked[: max(1, budget // size)])
-    return "\n[...]\n".join(chunk for _, chunk in keep)
+    return "\n[...]\n".join(chunks[j][1] for j in keep)
 
 
 class FabToolbox:
@@ -351,8 +404,7 @@ class FabToolbox:
         if parts.scheme not in {"http", "https"} or not parts.netloc:
             return "error: url must be http(s)"
         key = re.sub(r"[^A-Za-z0-9_.-]", "_", key.strip()) or "doc"
-        raw = _get(url, timeout=60)
-        text = html_to_text(raw.decode("utf-8", errors="replace"))
+        text = page_text(url)
         self.docs[key] = text
         return (
             f"saved {len(text):,} characters as {{{{{key}}}}}. Stored keys: {', '.join(self.docs)}.\n"
@@ -366,7 +418,7 @@ class FabToolbox:
         missing = [k for k in keys if k not in self.docs]
         if missing:
             return f"error: no saved document {', '.join(missing)}. Stored keys: {', '.join(self.docs) or 'none'}"
-        budget = RETRIEVAL_CHARS // len(set(keys))
+        budget = retrieval_chars() // len(set(keys))
         filled = prompt
         for key in dict.fromkeys(keys):
             text = self.docs[key]

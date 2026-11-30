@@ -291,10 +291,16 @@ def _anthropic_turn(
     before_call: BeforeCall | None,
 ) -> LLMResult:
     client = _anthropic_client()
-    # The task prompt is marked cacheable too, so tool-loop follow-ups reuse it.
-    messages: list[dict[str, Any]] = [
-        {"role": "user", "content": [{"type": "text", "text": user, "cache_control": CACHE}]}
-    ]
+    # With tools, the task prompt is marked cacheable so every round trip of the loop
+    # reuses it, and the top-level marker caches the growing history of tool calls and
+    # results (it moves to the newest block each round). Without them each round trip
+    # re-sent the whole history at full price. A one-shot call (a filing read, a grader,
+    # a single answer) has a prompt that is never sent again: marking it would only pay
+    # the 1.25x cache-write premium, so only the (shared) system prompt is marked.
+    user_block: dict[str, Any] = {"type": "text", "text": user}
+    if tools:
+        user_block["cache_control"] = CACHE
+    messages: list[dict[str, Any]] = [{"role": "user", "content": [user_block]}]
     # The Messages API no longer accepts `temperature` ("Extra inputs are not
     # permitted"), so the node's temperature setting is ignored for Claude.
     kwargs: dict[str, Any] = {
@@ -308,6 +314,8 @@ def _anthropic_turn(
             for t in tools
         ]
         kwargs["tools"][-1]["cache_control"] = CACHE
+        # Fourth and last breakpoint (system, tools, task prompt, this one)
+        kwargs["cache_control"] = CACHE
 
     out = LLMResult(text="", calls=0)
     for step in range(max_tool_steps + 1):

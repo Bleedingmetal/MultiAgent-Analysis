@@ -168,6 +168,15 @@ def _sent_prompt(b: BatchRun) -> str:
                     run = json.loads(line)
                     steps = run.get("steps") or []
                     prompt = (steps[0].get("system_prompt") if steps else None) or run.get("system_prompt") or ""
+                    # A stage offered fewer tools (a FAB chain stage working from notes) is a
+                    # different setup from one that researched. Runs without any keep the old key.
+                    scopes = sorted({s["tool_scope"] for s in steps if s.get("tool_scope")})
+                    if scopes:
+                        prompt = json.dumps([prompt, scopes])
+                    # So is how much of a filing each FAB read saw (FAB_RETRIEVAL_CHARS)
+                    reads = (run.get("evaluation") or {}).get("retrieval_chars")
+                    if reads:
+                        prompt = json.dumps([prompt, {"retrieval_chars": reads}])
                     break
         _PROMPT_CACHE[(b.id, stamp)] = _digest(prompt)
     return _PROMPT_CACHE[(b.id, stamp)]
