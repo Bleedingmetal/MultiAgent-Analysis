@@ -177,6 +177,107 @@ class ProblemsTests(unittest.TestCase):
         self.assertEqual(rows[0]["time_per_question_sec"], 1.0)
 
 
+class RunSetTests(unittest.TestCase):
+    def runs3(self):
+        # 20 questions each. A 18/20, B 10/20 (q0-q9), C 17/20 on q0-q19; C also ran 5 more of its own.
+        a = batch("A", "alpha", "single-agent", [True] * 18 + [False] * 2, cost=0.001, latency=1.0)
+        b = batch("B", "beta", "prompt-chaining", [True] * 10 + [False] * 10, cost=0.002, latency=2.0)
+        c_ids = [f"q{i}" for i in range(20)] + [f"x{i}" for i in range(5)]
+        c = batch("C", "gamma", "routing", [True] * 17 + [False] * 3 + [True] * 5, ids=c_ids, cost=0.003, latency=3.0)
+        return a, b, c
+
+    def test_scored_on_questions_every_run_graded(self) -> None:
+        a, b, c = self.runs3()
+        s = lab.run_set([b, c, a])
+        self.assertEqual(s["shared"], 20)
+        self.assertTrue(s["comparable"])
+        by = {r["batch_id"]: r for r in s["runs"]}
+        self.assertAlmostEqual(by["C"]["accuracy"], 17 / 20)  # C's 5 extra questions are left out
+        self.assertAlmostEqual(by["C"]["run_accuracy"], 22 / 25)
+        self.assertEqual(by["A"]["n"], 20)
+        low, high = lab.wilson(18, 20)
+        self.assertAlmostEqual(by["A"]["accuracy_low"], low)
+        self.assertAlmostEqual(by["A"]["accuracy_high"], high)
+        self.assertTrue(0.68 < low < 0.70 and 0.96 < high < 0.98)
+        self.assertAlmostEqual(by["B"]["cost_per_correct_usd"], 0.002 * 20 / 10)
+        self.assertEqual(by["C"]["time_median_sec"], 3.0)
+        self.assertEqual(by["C"]["time_p95_sec"], 3.0)
+        # best first, then by accuracy
+        self.assertEqual([r["batch_id"] for r in s["runs"]], ["A", "C", "B"])
+        self.assertEqual(s["best"], "A")
+        self.assertEqual(s["runner_up"], "C")
+
+    def test_lead_uses_the_labs_paired_test(self) -> None:
+        a, b, c = self.runs3()
+        s = lab.run_set([a, b, c])
+        by = {r["batch_id"]: r for r in s["runs"]}
+        self.assertIsNone(by["A"]["verdict"])
+        self.assertEqual(by["B"]["verdict"], "real")
+        self.assertEqual(by["C"]["verdict"], "too-close")
+        self.assertEqual(s["lead"], "too-close")
+        self.assertEqual(s["tied_with_best"], ["C"])
+        # the same pair in the Lab gives the same numbers and verdict
+        d = lab.diff(c, a)
+        self.assertEqual(d["verdict"], by["C"]["verdict"])
+        self.assertEqual(d["more_questions"], by["C"]["more_questions"])
+        self.assertAlmostEqual(d["accuracy"]["b"], by["A"]["accuracy"])
+        self.assertAlmostEqual(d["accuracy"]["a"], by["C"]["accuracy"])
+        self.assertAlmostEqual(d["cost_per_correct"]["a"], by["C"]["cost_per_correct_usd"])
+        # without C the lead is real
+        self.assertEqual(lab.run_set([a, b])["lead"], "real")
+
+    def test_refusals(self) -> None:
+        a, b, _ = self.runs3()
+        with self.assertRaises(lab.LabError):
+            lab.run_set([a])
+        with self.assertRaises(lab.LabError):
+            lab.run_set([a, a])
+        other = b.model_copy(update={"benchmark_id": "fab"})
+        with self.assertRaisesRegex(lab.LabError, "different tasks"):
+            lab.run_set([a, other])
+
+    def test_few_shared_questions_not_comparable(self) -> None:
+        a = batch("A", "alpha", "single-agent", [True] * 10)
+        b = batch("B", "beta", "single-agent", [True] * 10, ids=[f"q{i}" for i in range(3)] + [f"x{i}" for i in range(7)])
+        s = lab.run_set([a, b])
+        self.assertEqual(s["shared"], 3)
+        self.assertEqual(s["lead"], "not-comparable")
+
+    def test_no_shared_questions(self) -> None:
+        a = batch("A", "alpha", "single-agent", [True] * 10)
+        b = batch("B", "beta", "single-agent", [True] * 10, ids=[f"x{i}" for i in range(10)])
+        s = lab.run_set([a, b])
+        self.assertEqual((s["shared"], s["best"], s["lead"], s["tied_with_best"]), (0, None, "not-comparable", []))
+        self.assertIsNone(s["runs"][0]["accuracy"])
+
+
+class RunSetEndpointTests(unittest.TestCase):
+    def setUp(self) -> None:
+        from fastapi.testclient import TestClient
+        from app import main
+
+        a, b, c = RunSetTests().runs3()
+        known = {x.id: x for x in (a, b, c)}
+        patcher = mock.patch.object(main.batches, "get", side_effect=known.get)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.client = TestClient(main.app)
+
+    def test_compares_the_listed_runs(self) -> None:
+        res = self.client.get("/api/lab/set", params={"runs": "A,B, C"})
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["best"], "A")
+        self.assertEqual(sorted(r["batch_id"] for r in body["runs"]), ["A", "B", "C"])
+        self.assertEqual(body["shared"], 20)
+
+    def test_unknown_run_is_404_and_one_run_is_400(self) -> None:
+        self.assertEqual(self.client.get("/api/lab/set", params={"runs": "A,NOPE"}).status_code, 404)
+        res = self.client.get("/api/lab/set", params={"runs": "A"})
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("at least two", res.json()["detail"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

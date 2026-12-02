@@ -465,6 +465,25 @@ def _rel(a: float | None, b: float | None) -> float | None:
     return (b - a) / a
 
 
+def _paired(sa: overview.Scores, sb: overview.Scores, shared: list[str]) -> tuple[str, int | None, float | None]:
+    """Paired test of b against a on the shared questions, as overview.compare:
+    (verdict, more questions to settle it, roughly what they would cost)."""
+    n = len(shared)
+    if n < MIN_DIFF_SHARED:
+        return "not-comparable", None, None
+    diffs = [sb[t][0] - sa[t][0] for t in shared]
+    mean = statistics.fmean(diffs)
+    sd = statistics.stdev(diffs) if n > 1 else 0.0
+    se = sd / math.sqrt(n)
+    if mean == 0:
+        return "no-change", None, None
+    if se == 0 or abs(mean) > 1.96 * se:
+        return "real", None, None
+    more = max(0, math.ceil((1.96 * sd / abs(mean)) ** 2) - n)
+    cost = sum(sa[t][1] for t in shared) + sum(sb[t][1] for t in shared)
+    return "too-close", more, (round(more * cost / n, 4) if more else None)
+
+
 def diff(a: BatchRun, b: BatchRun) -> dict[str, Any]:
     """Run A (before) vs run B (after) on the questions both graded. Raises LabError."""
     if a.benchmark_id != b.benchmark_id:
@@ -490,21 +509,7 @@ def diff(a: BatchRun, b: BatchRun) -> dict[str, Any]:
     time_a = statistics.fmean(lat_a) if lat_a else None
     time_b = statistics.fmean(lat_b) if lat_b else None
 
-    # paired test, as overview.compare
-    verdict, more, settle_cost = "not-comparable", None, None
-    if comparable:
-        diffs = [sb[t][0] - sa[t][0] for t in shared]
-        mean = statistics.fmean(diffs)
-        sd = statistics.stdev(diffs) if n > 1 else 0.0
-        se = sd / math.sqrt(n)
-        if mean == 0:
-            verdict = "no-change"
-        elif se == 0 or abs(mean) > 1.96 * se:
-            verdict = "real"
-        else:
-            verdict = "too-close"
-            more = max(0, math.ceil((1.96 * sd / abs(mean)) ** 2) - n)
-            settle_cost = round(more * (cost_a + cost_b) / n, 4) if more else None
+    verdict, more, settle_cost = _paired(sa, sb, shared)
 
     def flip(t: str) -> dict[str, Any]:
         ia, ib = sa[t][2], sb[t][2]
@@ -561,4 +566,113 @@ def diff(a: BatchRun, b: BatchRun) -> dict[str, Any]:
         "still_right": still_right,
         "changes": changes,
         "same_config": same_setup,
+    }
+
+
+# ---- a chosen set of runs ---------------------------------------------------------------
+
+MAX_SET = 12
+
+
+def wilson(k: float, n: int, z: float = 1.96) -> tuple[float, float]:
+    """95% Wilson interval for k right of n, as the Compare page draws it. FAB's partial
+    credit passes its summed score as k, which makes the interval approximate there."""
+    if not n:
+        return (0.0, 0.0)
+    p = k / n
+    d = 1 + z * z / n
+    c = (p + z * z / (2 * n)) / d
+    h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return (max(0.0, c - h), min(1.0, c + h))
+
+
+def run_set(chosen: list[BatchRun]) -> dict[str, Any]:
+    """Only these runs, scored on the questions every one of them graded (paired, as `diff`).
+
+    Per run: accuracy with a 95% Wilson interval, cost per correct answer, median and p95
+    time per question, and n. The best is the most accurate (then the cheapest per correct
+    answer); its lead over each other run is the Lab's paired too-close-to-call test.
+    Raises LabError.
+    """
+    from app.batches import _percentile  # here, not at import: batches imports this module's peers
+
+    if len(chosen) < 2:
+        raise LabError("Pick at least two runs to compare.")
+    if len(chosen) > MAX_SET:
+        raise LabError(f"Pick at most {MAX_SET} runs to compare.")
+    if len({b.id for b in chosen}) != len(chosen):
+        raise LabError("The same run is picked twice.")
+    tasks = dict.fromkeys(b.benchmark_id for b in chosen)
+    if len(tasks) > 1:
+        raise LabError(
+            "These runs are on different tasks (" + ", ".join(task_name(t) for t in tasks)
+            + "), so they can't be compared question by question."
+        )
+    scores = {b.id: overview._question_scores(b) for b in chosen}
+    first = scores[chosen[0].id]
+    shared = [t for t in first if all(t in scores[b.id] for b in chosen)]
+    n = len(shared)
+    comparable = n >= MIN_DIFF_SHARED
+
+    rows = []
+    for b in chosen:
+        sc = scores[b.id]
+        right = sum(sc[t][0] for t in shared)
+        cost = sum(sc[t][1] for t in shared)
+        lat = [v for t in shared if (v := _mean_latency(sc[t][2])) is not None]
+        acc = right / n if n else None
+        low, high = wilson(right, n) if n else (None, None)
+        rows.append({
+            **run_point(b),
+            "ran_by": b.ran_by,
+            # the figures on the shared questions; the run's own figures stay under run_*
+            "run_accuracy": accuracy(b),
+            "run_cost_per_correct_usd": b.summary.cost_per_pass_usd,
+            "run_questions": b.size,
+            "accuracy": acc,
+            "accuracy_low": low,
+            "accuracy_high": high,
+            "cost_per_correct_usd": cost / right if right else None,
+            "cost_usd": cost,
+            "time_median_sec": _percentile(lat, 0.5) if lat else None,
+            "time_p95_sec": _percentile(lat, 0.95) if lat else None,
+            "time_per_question_sec": statistics.fmean(lat) if lat else None,
+            "n": n,
+            "verdict": None,
+            "more_questions": None,
+            "cost_to_settle_usd": None,
+        })
+
+    best = None
+    if n:
+        best = min(rows, key=lambda r: (-(r["accuracy"] or 0), r["cost_per_correct_usd"] or math.inf))
+        for r in rows:
+            if r is best:
+                continue
+            # the best run's lead over this one, paired as the Lab pairs two runs (this run before, the best after)
+            verdict, more, settle = _paired(scores[r["batch_id"]], scores[best["batch_id"]], shared)
+            r.update(verdict=verdict, more_questions=more, cost_to_settle_usd=settle)
+    rows.sort(key=lambda r: (r is not best, -(r["accuracy"] or 0), r["cost_per_correct_usd"] or math.inf))
+
+    others = [r for r in rows if r is not best]
+    runner_up = others[0] if others and best else None
+    tied = [r["batch_id"] for r in others if r["verdict"] in ("too-close", "no-change")]
+    if not best or not comparable:
+        lead = "not-comparable"
+    elif not tied:
+        lead = "real"  # ahead of every other run by more than luck
+    elif all(r["verdict"] == "no-change" for r in others):
+        lead = "no-change"
+    else:
+        lead = "too-close"
+    return {
+        "benchmark_id": chosen[0].benchmark_id,
+        "shared": n,
+        "comparable": comparable,
+        "runs": rows,
+        "best": best["batch_id"] if best else None,
+        "runner_up": runner_up["batch_id"] if runner_up else None,
+        "lead": lead,
+        # runs the best is not clearly ahead of
+        "tied_with_best": tied,
     }
