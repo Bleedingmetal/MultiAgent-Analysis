@@ -10,6 +10,7 @@ import { ConversationView } from "@/components/product/conversation-view"
 import { FabRubric } from "@/components/product/fab-rubric"
 import { FinQAReasoningComparisonView } from "@/components/product/finqa-reasoning-comparison"
 import { Bezel, Reveal } from "@/components/product/ui-bits"
+import { canManage, DeletedBanner, DeleteRunButton, useRunOwner } from "@/components/product/delete-run"
 import { Button } from "@/components/ui/button"
 import { RunTrace } from "@/components/product/run-trace"
 import { ReasoningSteps } from "@/components/product/reasoning-steps"
@@ -51,6 +52,10 @@ export default function RunDetailPage() {
   const [model, setModel] = useState(KEEP_MODELS)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
+  const owner = useRunOwner()
+  const reloadRun = () => {
+    if (id) getRun(id).then(setRun).catch(() => undefined)
+  }
 
   useEffect(() => {
     if (!id) return
@@ -184,6 +189,11 @@ export default function RunDetailPage() {
               ) : null}
             </p>
           </div>
+          <div className="flex flex-wrap items-end gap-5">
+          {/* A question of an end-to-end run is deleted with its whole run, not on its own */}
+          {canManage(owner, run.ran_by) && !run.deleted_at && !run.parent_run_id?.startsWith("E2E-") ? (
+            <DeleteRunButton runId={run.id} onDone={reloadRun} className="h-10 rounded-full px-4 text-sm" />
+          ) : null}
           {run.status === "incomplete" ? (
             <p className="text-[32px] font-semibold tracking-tight text-[#b34800]">
               Incomplete
@@ -201,7 +211,18 @@ export default function RunDetailPage() {
               {run.mode === "classify-plan" ? "Plan" : "Done"}
             </p>
           )}
+          </div>
         </div>
+        {run.deleted_at ? (
+          <div className="mt-5">
+            <DeletedBanner
+              runId={run.id}
+              deletedAt={run.deleted_at}
+              canRestore={canManage(owner, run.ran_by)}
+              onRestored={reloadRun}
+            />
+          </div>
+        ) : null}
       </Reveal>
 
       <Reveal delay={0.05} className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

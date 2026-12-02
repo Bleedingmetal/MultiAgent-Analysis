@@ -244,6 +244,8 @@ class RunResult(BaseModel):
     # Who ran it (their shared-runs folder) and on which computer
     ran_by: str | None = None
     machine: str | None = None
+    # Set when served if the run was soft-deleted (app.trash); never saved in the run file
+    deleted_at: str | None = None
 
 
 BatchStatus = Literal[
@@ -395,3 +397,5 @@ class BatchRun(BaseModel):
     # Who ran it (their shared-runs folder) and on which computer
     ran_by: str | None = None
     machine: str | None = None
+    # Set when served if the run was soft-deleted (app.trash); never saved in the run file
+    deleted_at: str | None = None

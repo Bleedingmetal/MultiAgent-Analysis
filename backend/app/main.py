@@ -11,7 +11,7 @@ from app.datasets import registry
 from app.llm import providers_status
 from app.runners.dispatch import CONFIG_ERRORS, execute, preflight
 from app.schemas import BatchRequest, BatchRun, RunRequest, RunResult
-from app import batches, lab, metrics, overview, spend_guard, store
+from app import batches, lab, metrics, overview, run_dirs, spend_guard, store, trash
 
 app = FastAPI(title="Agent Evaluation API", version="0.1.0")
 
@@ -62,6 +62,8 @@ async def health_check():
         "providers": providers,
         "spend": spend_guard.status(),
         "require_confirm": settings()["require_confirm"],
+        # Whose runs this laptop saves (its folder under shared-runs/); only these can be deleted
+        "run_owner": run_dirs.folder_name(run_dirs.owner()),
         "datasets": {
             **_datasets,
             "available": {b["id"]: b["available"] for b in registry.list_benchmarks(include_missing=True)},
@@ -254,8 +256,8 @@ def create_run(body: RunRequest):
 
 
 @app.get("/api/runs")
-async def get_runs(limit: int = 50):
-    return {"runs": store.list_runs(limit=limit)}
+async def get_runs(limit: int = 50, deleted: bool = False):
+    return {"runs": store.list_runs(limit=limit, deleted=deleted)}
 
 
 @app.get("/api/runs/{run_id}")
@@ -282,8 +284,8 @@ def create_batch(body: BatchRequest):
 
 
 @app.get("/api/batches")
-def list_batches(configuration_id: str | None = None, limit: int = 20):
-    return {"batches": batches.list_batches(configuration_id, limit=limit)}
+def list_batches(configuration_id: str | None = None, limit: int = 20, deleted: bool = False):
+    return {"batches": batches.list_batches(configuration_id, limit=limit, deleted=deleted)}
 
 
 @app.get("/api/batches/{batch_id}", response_model=BatchRun)
@@ -315,3 +317,39 @@ def cancel_batch(batch_id: str):
     if not batch:
         raise HTTPException(status_code=404, detail="End-to-end run not found")
     return batch
+
+
+# Soft delete (app.trash): a deleted run disappears from every list and analysis for the
+# whole team but keeps its files, and can be restored. Only your own runs.
+
+def _own_or_403(ran_by: str | None) -> None:
+    if run_dirs.folder_name(ran_by or "") != run_dirs.folder_name(run_dirs.owner()):
+        raise HTTPException(status_code=403, detail=f"Only {ran_by or 'whoever ran it'} can delete or restore this run.")
+
+
+def _find(run_id: str):
+    """(ran_by, kind) of a run or end-to-end run, or 404."""
+    batch = batches.get(run_id)
+    if batch:
+        return batch.ran_by, "batch"
+    run = store.get_run(run_id)
+    if run:
+        return run.ran_by, "run"
+    raise HTTPException(status_code=404, detail="Run not found")
+
+
+@app.post("/api/runs/{run_id}/delete")
+def delete_run(run_id: str):
+    ran_by, kind = _find(run_id)
+    _own_or_403(ran_by)
+    if kind == "batch" and batches.get(run_id).status in {"running", "paused"}:
+        batches.cancel(run_id)  # an accidental run should stop spending, not just hide
+    return {"id": run_id, "deleted_at": trash.delete(run_id)}
+
+
+@app.post("/api/runs/{run_id}/restore")
+def restore_run(run_id: str):
+    ran_by, _ = _find(run_id)
+    _own_or_403(ran_by)
+    trash.restore(run_id)
+    return {"id": run_id, "deleted_at": None}

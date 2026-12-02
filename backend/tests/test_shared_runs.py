@@ -25,7 +25,7 @@ def run_json(run_id: str, created: str = "2026-12-01T00:00:00+00:00") -> str:
                      created_at=created).model_dump_json()
 
 
-class SharedRunsTests(unittest.TestCase):
+class _SharedBase(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
@@ -57,6 +57,8 @@ class SharedRunsTests(unittest.TestCase):
         path.write_text(text + "\n", encoding="utf-8")
         return path
 
+
+class SharedRunsTests(_SharedBase):
     def test_folder_names_are_safe_on_every_os(self) -> None:
         self.assertEqual(run_dirs.folder_name("Vincent Grassi"), "Vincent Grassi")
         self.assertEqual(run_dirs.folder_name('a/b:c*?'), "abc")
@@ -113,6 +115,67 @@ class SharedRunsTests(unittest.TestCase):
         run_dirs.migrate_legacy()
         self.assertEqual(len((mine / "history.jsonl").read_text(encoding="utf-8").splitlines()), 1)
         self.assertEqual(batches.list_batches(limit=5)[0].ran_by, "Aditya")
+
+
+class SoftDeleteTests(_SharedBase):
+    """Deleted runs hide everywhere, keep their files, and come back on restore."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        from app import trash
+
+        self.trash = trash
+        p = mock.patch.object(trash, "_cache", None)
+        p.start()
+        self.addCleanup(p.stop)
+        self.write("Aditya/batches/E2E-MINE.json", batch_json("E2E-MINE"))
+        self.write("Aditya/batches/E2E-MINE.runs.jsonl", run_json("RUN-Q1"))
+        self.write("Aditya/batches/E2E-KEEP.json", batch_json("E2E-KEEP"))
+        self.write("Aditya/history.jsonl", run_json("RUN-SINGLE"))
+
+    def client(self):
+        from fastapi.testclient import TestClient
+
+        from app.main import app
+
+        return TestClient(app)
+
+    def test_delete_hides_everywhere_and_keeps_the_files(self) -> None:
+        c = self.client()
+        r = c.post("/api/runs/E2E-MINE/delete")
+        self.assertEqual(r.status_code, 200, r.text)
+        listed = [b["id"] for b in c.get("/api/batches?limit=50").json()["batches"]]
+        self.assertEqual(listed, ["E2E-KEEP"])
+        self.assertNotIn("E2E-MINE", [b.id for b in batches.all_batches()])
+        runs = metrics.load_runs(batches.read_dirs(), store.history_files())
+        self.assertNotIn("RUN-Q1", [x.id for x in runs])  # its questions go too
+        # Still there to find, open and restore
+        trash_list = c.get("/api/batches?deleted=true&limit=50").json()["batches"]
+        self.assertEqual([(b["id"], bool(b["deleted_at"])) for b in trash_list], [("E2E-MINE", True)])
+        self.assertTrue(c.get("/api/batches/E2E-MINE").json()["deleted_at"])
+        self.assertTrue((self.shared / "Aditya" / "batches" / "E2E-MINE.json").exists())
+        saved = json.loads((self.shared / "Aditya" / "deleted.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["E2E-MINE"]["deleted_by"], "Aditya")
+
+    def test_restore_brings_it_back(self) -> None:
+        c = self.client()
+        c.post("/api/runs/RUN-SINGLE/delete")
+        self.assertEqual(c.get("/api/runs").json()["runs"], [])
+        self.assertEqual([r["id"] for r in c.get("/api/runs?deleted=true").json()["runs"]], ["RUN-SINGLE"])
+        self.assertEqual(c.post("/api/runs/RUN-SINGLE/restore").status_code, 200)
+        self.assertEqual([r["id"] for r in c.get("/api/runs").json()["runs"]], ["RUN-SINGLE"])
+        self.assertIsNone(c.get("/api/runs/RUN-SINGLE").json()["deleted_at"])
+
+    def test_you_cannot_delete_someone_elses_run(self) -> None:
+        self.write("Vincent/batches/E2E-THEIRS.json", batch_json("E2E-THEIRS"))
+        r = self.client().post("/api/runs/E2E-THEIRS/delete")
+        self.assertEqual(r.status_code, 403)
+        self.assertFalse((self.shared / "Aditya" / "deleted.json").exists())
+
+    def test_a_teammates_deletions_apply_after_a_pull(self) -> None:
+        self.write("Vincent/batches/E2E-THEIRS.json", batch_json("E2E-THEIRS"))
+        self.write("Vincent/deleted.json", json.dumps({"E2E-THEIRS": {"deleted_at": "2026-12-02T00:00:00+00:00"}}))
+        self.assertNotIn("E2E-THEIRS", [b.id for b in batches.list_batches(limit=50)])
 
 
 if __name__ == "__main__":

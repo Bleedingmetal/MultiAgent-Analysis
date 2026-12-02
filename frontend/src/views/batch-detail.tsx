@@ -14,6 +14,7 @@ import {
   when,
 } from "@/components/product/batch-results"
 import { Bezel, Reveal } from "@/components/product/ui-bits"
+import { canManage, DeletedBanner, DeleteRunButton, useRunOwner } from "@/components/product/delete-run"
 import { Button } from "@/components/ui/button"
 import {
   type BatchItem,
@@ -160,6 +161,10 @@ export default function BatchDetailPage() {
   const [actionError, setActionError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [configExists, setConfigExists] = useState(false)
+  const owner = useRunOwner()
+  const reloadBatch = () => {
+    if (id) getBatch(id).then(setBatch).catch(() => undefined)
+  }
 
   useEffect(() => {
     if (!id) return
@@ -370,9 +375,27 @@ export default function BatchDetailPage() {
                 <Play className="size-3.5" weight="fill" />
               </span>
             </button>
+            {canManage(owner, batch.ran_by) && !batch.deleted_at ? (
+              <DeleteRunButton
+                runId={batch.id}
+                running={running || batch.status === "paused"}
+                onDone={reloadBatch}
+                className="h-10 rounded-full px-4 text-sm"
+              />
+            ) : null}
           </div>
         </div>
         {actionError ? <p className="mt-3 text-sm text-[#b34800]">{actionError}</p> : null}
+        {batch.deleted_at ? (
+          <div className="mt-5">
+            <DeletedBanner
+              runId={batch.id}
+              deletedAt={batch.deleted_at}
+              canRestore={canManage(owner, batch.ran_by)}
+              onRestored={reloadBatch}
+            />
+          </div>
+        ) : null}
       </Reveal>
 
       <Reveal delay={0.05}>

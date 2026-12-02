@@ -109,6 +109,12 @@ and every run page says who ran it.
 The app only ever writes to your own folder, so pulls never conflict. Keep your name the
 same: changing `RUN_OWNER` starts a new folder.
 
+**Deleting runs.** Delete a run you started by accident from its row on the Runs page or
+from its own page; you type the run's id to confirm. It is a soft delete: the run
+disappears from every list and analysis (for the team, once you push) but nothing is
+erased, and **Runs → Deleted** lists it with a Restore button. You can only delete your
+own runs. Deletions are kept in `shared-runs/<your name>/deleted.json`.
+
 ## Re-grading FinQA after a scoring fix
 
 When the FinQA checker changes, re-grade the runs you already have instead of paying

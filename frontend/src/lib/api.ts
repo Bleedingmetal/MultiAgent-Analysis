@@ -185,6 +185,8 @@ export type RunResult = {
   ran_by?: string | null
   /** Computer it ran on */
   machine?: string | null
+  /** When it was soft-deleted (still openable and restorable) */
+  deleted_at?: string | null
   status?: string
   error?: string | null
   // ChainStepTrace for prompt-chain / routing runs, TraceStep for pipeline runs
@@ -257,6 +259,8 @@ export function getHealth() {
     openai_configured: boolean
     providers?: Record<ProviderId, boolean>
     require_confirm?: boolean
+    /** Whose runs this laptop saves (folder under shared-runs/); only these can be deleted */
+    run_owner?: string
     spend?: {
       day: string
       spend_usd: number
@@ -300,8 +304,19 @@ export function createRun(body: {
   })
 }
 
-export function listRuns(limit = 50) {
-  return api<{ runs: RunResult[] }>(`/api/runs?limit=${limit}`)
+/** With `deleted`, only soft-deleted runs (to find and restore them). */
+export function listRuns(limit = 50, deleted = false) {
+  return api<{ runs: RunResult[] }>(`/api/runs?limit=${limit}${deleted ? "&deleted=true" : ""}`)
+}
+
+/** Soft delete: hides a run (single or end-to-end) from every list and analysis for the
+ * whole team; its files stay and it can be restored. Only your own runs. */
+export function deleteRun(runId: string) {
+  return api<{ id: string; deleted_at: string }>(`/api/runs/${runId}/delete`, { method: "POST" })
+}
+
+export function restoreRun(runId: string) {
+  return api<{ id: string; deleted_at: null }>(`/api/runs/${runId}/restore`, { method: "POST" })
 }
 
 export function getRun(runId: string) {
@@ -435,6 +450,8 @@ export type BatchRun = {
   ran_by?: string | null
   /** Computer it ran on */
   machine?: string | null
+  /** When it was soft-deleted (still openable and restorable) */
+  deleted_at?: string | null
 }
 
 export function createBatch(body: {
@@ -452,9 +469,10 @@ export function createBatch(body: {
   })
 }
 
-export function listBatches(configurationId?: string, limit = 20) {
+export function listBatches(configurationId?: string, limit = 20, deleted = false) {
   const query = new URLSearchParams({ limit: String(limit) })
   if (configurationId) query.set("configuration_id", configurationId)
+  if (deleted) query.set("deleted", "true")
   return api<{ batches: BatchRun[] }>(`/api/batches?${query}`)
 }
 

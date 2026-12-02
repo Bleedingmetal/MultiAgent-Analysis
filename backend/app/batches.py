@@ -25,7 +25,7 @@ from app import spend_guard
 from app.datasets import registry
 from app.datasets.registry import Task
 from app.runners.dispatch import execute, preflight
-from app import run_dirs
+from app import run_dirs, trash
 from app.schemas import (
     BatchAttempt,
     BatchItem,
@@ -544,27 +544,34 @@ def get(batch_id: str) -> BatchRun | None:
     _ensure_loaded()
     with _lock:
         batch = _batches.get(batch_id)
-        return batch.model_copy(deep=True) if batch else None
+        return batch.model_copy(update={"deleted_at": trash.deleted_at(batch_id)}, deep=True) if batch else None
 
 
-def list_batches(configuration_id: str | None = None, limit: int = 20) -> list[BatchRun]:
-    """Newest first, without per-question rows (use get() for those)."""
+def list_batches(configuration_id: str | None = None, limit: int = 20, *, deleted: bool = False) -> list[BatchRun]:
+    """Newest first, without per-question rows (use get() for those). Soft-deleted runs
+    are left out, or with deleted=True are the only ones returned."""
     _ensure_loaded()
+    gone = trash.deleted()
     with _lock:
         rows = [
-            b.model_copy(update={"items": [], "configuration": None})
+            b.model_copy(update={"items": [], "configuration": None,
+                                 "deleted_at": (gone.get(b.id) or {}).get("deleted_at")})
             for b in _batches.values()
-            if configuration_id is None or b.configuration_id == configuration_id
+            if (configuration_id is None or b.configuration_id == configuration_id)
+            and (b.id in gone) == deleted
         ]
     rows.sort(key=lambda b: b.created_at, reverse=True)
     return rows[:limit]
 
 
 def all_batches() -> list[BatchRun]:
-    """Every batch with its per-question rows (no configuration snapshot), newest first."""
+    """Every batch that is not soft-deleted, with its per-question rows (no configuration
+    snapshot), newest first. What the Overview and the Lab analyse."""
     _ensure_loaded()
+    gone = trash.deleted()
     with _lock:
-        rows = [b.model_copy(update={"configuration": None}, deep=True) for b in _batches.values()]
+        rows = [b.model_copy(update={"configuration": None}, deep=True)
+                for b in _batches.values() if b.id not in gone]
     rows.sort(key=lambda b: b.created_at, reverse=True)
     return rows
 

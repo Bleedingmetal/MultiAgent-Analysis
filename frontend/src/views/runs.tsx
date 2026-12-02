@@ -9,12 +9,13 @@ import { BATCH_STATUS_LABEL, pct, secs } from "@/components/product/batch-result
 import { Bezel, Reveal } from "@/components/product/ui-bits"
 import { type BatchRun, benchmarkName, listBatches, listRuns, primaryAccuracy, type RunResult } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { canManage, DeleteRunButton, RestoreRunButton, useRunOwner } from "@/components/product/delete-run"
 
 type Row =
   | { kind: "run"; at: string; run: RunResult }
   | { kind: "batch"; at: string; batch: BatchRun }
 
-type Filter = "all" | "run" | "batch"
+type Filter = "all" | "run" | "batch" | "deleted"
 
 const POLL_MS = 2500
 
@@ -37,15 +38,26 @@ const cell = "px-5 py-3.5"
 export default function Runs() {
   const [runs, setRuns] = useState<RunResult[]>([])
   const [batches, setBatches] = useState<BatchRun[]>([])
+  // Soft-deleted runs: hidden everywhere else, listed under "Deleted" to restore
+  const [deletedRuns, setDeletedRuns] = useState<RunResult[]>([])
+  const [deletedBatches, setDeletedBatches] = useState<BatchRun[]>([])
+  const owner = useRunOwner()
   const [filter, setFilter] = useState<Filter>("all")
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const reduce = useReducedMotion()
 
   async function load() {
-    const [res, batchRes] = await Promise.all([listRuns(100), listBatches(undefined, 50)])
+    const [res, batchRes, goneRuns, goneBatches] = await Promise.all([
+      listRuns(100),
+      listBatches(undefined, 50),
+      listRuns(100, true),
+      listBatches(undefined, 50, true),
+    ])
     setRuns(res.runs)
     setBatches(batchRes.batches)
+    setDeletedRuns(goneRuns.runs)
+    setDeletedBatches(goneBatches.batches)
   }
 
   useEffect(() => {
@@ -68,14 +80,26 @@ export default function Runs() {
 
   // End-to-end runs show as one row each; their questions live on the run page.
   const rows = useMemo<Row[]>(() => {
+    const deleted = filter === "deleted"
     const all: Row[] = [
-      ...runs.map((run) => ({ kind: "run" as const, at: run.created_at, run })),
-      ...batches.map((batch) => ({ kind: "batch" as const, at: batch.created_at, batch })),
+      ...(deleted ? deletedRuns : runs).map((run) => ({ kind: "run" as const, at: run.created_at, run })),
+      ...(deleted ? deletedBatches : batches).map((batch) => ({ kind: "batch" as const, at: batch.created_at, batch })),
     ]
     return all
-      .filter((r) => filter === "all" || r.kind === filter)
+      .filter((r) => filter === "all" || filter === "deleted" || r.kind === filter)
       .sort((a, b) => b.at.localeCompare(a.at))
-  }, [runs, batches, filter])
+  }, [runs, batches, deletedRuns, deletedBatches, filter])
+
+  const reload = () => load().catch(() => undefined)
+  /** Delete (your live runs) or Restore (your deleted runs); nothing for others' runs */
+  function action(id: string, ranBy?: string | null, running = false) {
+    if (!canManage(owner, ranBy)) return null
+    return filter === "deleted" ? (
+      <RestoreRunButton runId={id} compact onDone={reload} />
+    ) : (
+      <DeleteRunButton runId={id} compact running={running} onDone={reload} />
+    )
+  }
 
   const enter = (i: number) =>
     reduce
@@ -99,6 +123,7 @@ export default function Runs() {
                 ["all", "All", runs.length + batches.length],
                 ["run", "Single runs", runs.length],
                 ["batch", "End-to-end", batches.length],
+                ["deleted", "Deleted", deletedRuns.length + deletedBatches.length],
               ] as const
             ).map(([id, label, count]) => (
               <button
@@ -132,6 +157,13 @@ export default function Runs() {
             <p className="px-5 py-8 text-sm text-muted-foreground">Loading…</p>
           ) : error ? (
             <p className="px-5 py-8 text-sm text-[#b34800]">{error}</p>
+          ) : rows.length === 0 && filter === "deleted" ? (
+            <div className="px-5 py-10">
+              <p className="text-sm text-mm-dark">Nothing deleted</p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Runs you delete land here, and can be restored any time.
+              </p>
+            </div>
           ) : rows.length === 0 ? (
             <div className="px-5 py-10">
               <p className="text-sm text-mm-dark">No runs yet</p>
@@ -147,7 +179,7 @@ export default function Runs() {
               </Link>
             </div>
           ) : (
-            <table className="w-full min-w-[940px] text-left text-sm">
+            <table className="w-full min-w-[990px] text-left text-sm">
               <thead className="border-b border-border bg-muted/40 text-[12px] text-muted-foreground">
                 <tr>
                   <th className={cn(cell, "font-medium")}>Run</th>
@@ -159,12 +191,20 @@ export default function Runs() {
                   <th className={cn(cell, "font-medium")}>Result</th>
                   <th className={cn(cell, "text-right font-medium")}>Cost</th>
                   <th className={cn(cell, "text-right font-medium")}>Latency</th>
+                  <th className={cn(cell, "w-0")}>
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((row, i) =>
                   row.kind === "batch" ? (
-                    <BatchRow key={`${filter}-${row.batch.id}`} batch={row.batch} motionProps={enter(i)} />
+                    <BatchRow
+                      key={`${filter}-${row.batch.id}`}
+                      batch={row.batch}
+                      motionProps={enter(i)}
+                      action={action(row.batch.id, row.batch.ran_by, ["running", "paused"].includes(row.batch.status))}
+                    />
                   ) : (
                     <motion.tr
                       key={`${filter}-${row.run.id}`}
@@ -207,6 +247,7 @@ export default function Runs() {
                       </td>
                       <td className={cn(cell, "text-right font-data")}>${row.run.cost_usd.toFixed(5)}</td>
                       <td className={cn(cell, "text-right font-data")}>{row.run.latency_sec}s</td>
+                      <td className={cn(cell, "py-2 text-right")}>{action(row.run.id, row.run.ran_by)}</td>
                     </motion.tr>
                   ),
                 )}
@@ -222,9 +263,11 @@ export default function Runs() {
 function BatchRow({
   batch,
   motionProps,
+  action,
 }: {
   batch: BatchRun
   motionProps: React.ComponentProps<typeof motion.tr>
+  action?: React.ReactNode
 }) {
   const s = batch.summary
   const running = batch.status === "running"
@@ -278,6 +321,7 @@ function BatchRow({
       </td>
       <td className={cn(cell, "text-right font-data")}>${s.cost_usd.toFixed(5)}</td>
       <td className={cn(cell, "text-right font-data")}>{secs(s.elapsed_sec)}</td>
+      <td className={cn(cell, "py-2 text-right")}>{action}</td>
     </motion.tr>
   )
 }

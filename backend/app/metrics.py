@@ -328,7 +328,7 @@ def consistency(group: Group) -> dict[str, Any]:
 def load_runs(batches_dirs: Path | list[Path], history_files: Path | list[Path]) -> list[RunResult]:
     """Every stored execution: end-to-end runs and single runs, from every folder given
     (everyone's shared-runs folders in the app). A run's folder says who ran it."""
-    from app import run_dirs
+    from app import run_dirs, trash
 
     if isinstance(batches_dirs, Path):
         batches_dirs = [batches_dirs]
@@ -360,6 +360,11 @@ def load_runs(batches_dirs: Path | list[Path], history_files: Path | list[Path])
                         seen.add(run.id)
                         run.ran_by = run.ran_by or who or None
                         runs.append(run)
+    # Soft-deleted runs (and every question of a deleted end-to-end run) are left out
+    gone = trash.deleted()
+    if gone:
+        runs = [r for r in runs if r.id not in gone
+                and not (r.parent_run_id and r.parent_run_id.startswith("E2E-") and r.parent_run_id in gone)]
     return runs
 
 

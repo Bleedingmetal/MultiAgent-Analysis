@@ -4,7 +4,7 @@ import os
 import threading
 from pathlib import Path
 
-from app import run_dirs
+from app import run_dirs, trash
 from app.schemas import RunResult
 
 # Per-laptop files that are not runs (spend.json). RUNS_DIR lets tests and throwaway
@@ -82,14 +82,19 @@ def add_run(run: RunResult) -> RunResult:
     return run
 
 
-def list_runs(limit: int = 50) -> list[RunResult]:
+def list_runs(limit: int = 50, *, deleted: bool = False) -> list[RunResult]:
+    """Newest first. Soft-deleted runs are left out, or with deleted=True are the only ones."""
     _ensure_loaded()
-    return _runs[:limit]
+    gone = trash.deleted()
+    rows = [r for r in _runs if (r.id in gone) == deleted][:limit]
+    if deleted:
+        rows = [r.model_copy(update={"deleted_at": (gone.get(r.id) or {}).get("deleted_at")}) for r in rows]
+    return rows
 
 
 def get_run(run_id: str) -> RunResult | None:
     _ensure_loaded()
     for run in _runs:
         if run.id == run_id:
-            return run
+            return run.model_copy(update={"deleted_at": trash.deleted_at(run_id)})
     return None
