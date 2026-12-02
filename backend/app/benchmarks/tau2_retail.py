@@ -20,7 +20,7 @@ from typing import Any
 from app.benchmarks.conversation import ConversationAgent, Trace, db_changes, describe_outcome
 from app.config import settings
 from app.datasets.registry import Task as HarnessTask
-from app.llm import litellm_name
+from app.llm import _is_openai_reasoning_model, litellm_name
 from app.pricing import cost_usd
 from app.schemas import AgentConfiguration, RunResult
 from app.spend_guard import RunMeter
@@ -277,10 +277,12 @@ def run_task(config: AgentConfiguration, task: HarnessTask, *, mode: str, meter:
         instructions=str(tau.user_scenario),
         tools=user_tools_for_task(env, tau),
         # Anthropic rejects `temperature` for current Claude models (and caches the
-        # customer's repeated context instead); OpenAI accepts it and caches by itself
+        # customer's repeated context instead); OpenAI reasoning models (o-series,
+        # gpt-5 onwards) reject it too; older OpenAI models accept it and cache by themselves
         llm_args=(
             {"cache_control_injection_points": _CUSTOMER_CACHE_POINTS}
             if s["tau_user_model"].lower().startswith("claude")
+            else {} if _is_openai_reasoning_model(s["tau_user_model"])
             else {"temperature": 0.0}
         ),
     )
