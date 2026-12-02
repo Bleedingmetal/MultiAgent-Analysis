@@ -760,3 +760,38 @@ export function getLabSteadiness(batchId: string) {
 export function getLabDiff(beforeBatchId: string, afterBatchId: string) {
   return api<LabDiff>(`/api/lab/diff?a=${encodeURIComponent(beforeBatchId)}&b=${encodeURIComponent(afterBatchId)}`)
 }
+
+/** One run of a chosen set, scored on the questions every run in the set graded. */
+export type LabSetRun = LabRunPoint & {
+  ran_by?: string | null
+  /** The run's own figures, on all its questions */
+  run_accuracy: number | null
+  run_cost_per_correct_usd: number | null
+  run_questions: number
+  accuracy_low: number | null
+  accuracy_high: number | null
+  cost_usd: number
+  time_median_sec: number | null
+  time_p95_sec: number | null
+  n: number
+  /** The best run's lead over this one (null on the best run itself), as the Lab's paired test */
+  verdict: LabDiff["verdict"] | null
+  more_questions: number | null
+  cost_to_settle_usd: number | null
+}
+
+/** Only the chosen runs, compared on the questions all of them graded. Best run first. */
+export type LabSet = {
+  benchmark_id: string
+  shared: number
+  comparable: boolean
+  runs: LabSetRun[]
+  best: string | null
+  runner_up: string | null
+  lead: "real" | "too-close" | "no-change" | "not-comparable"
+  tied_with_best: string[]
+}
+
+export function getLabSet(batchIds: string[]) {
+  return api<LabSet>(`/api/lab/set?runs=${batchIds.map(encodeURIComponent).join(",")}`)
+}

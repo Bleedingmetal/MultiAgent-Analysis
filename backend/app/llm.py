@@ -165,8 +165,20 @@ def _anthropic_client():
 
 
 def _is_openai_reasoning_model(model: str) -> bool:
-    # o-series and gpt-5 reject custom temperature
-    return bool(re.match(r"^(o\d|gpt-5)", model.lower()))
+    # o-series and gpt-5 onwards (gpt-5.x, gpt-6.x) reject custom temperature
+    return bool(re.match(r"^(o\d|gpt-([5-9]|\d\d))", model.lower()))
+
+
+def thinks(provider: str, model: str) -> bool:
+    """Models that reason before answering, out of the same output allowance: every
+    current Claude, OpenAI reasoning models, and Gemini from 2.5 on. They get at least
+    ANTHROPIC_MAX_TOKENS, or a small allowance is spent on thinking and the answer is empty."""
+    m = model.lower()
+    if provider == "anthropic":
+        return True
+    if provider == "google":
+        return not m.startswith(("gemini-1", "gemini-2.0"))
+    return _is_openai_reasoning_model(m)
 
 
 def complete(
@@ -190,8 +202,9 @@ def complete(
     if tools and tool_executor is None:
         raise ValueError("tool_executor required when tools are given")
 
-    if provider == "anthropic":
+    if thinks(provider, model):
         max_tokens = max(max_tokens, s["anthropic_max_tokens"])
+    if provider == "anthropic":
         result = _anthropic_turn(
             model, system, user, temperature, max_tokens,
             tools or [], tool_executor, max_tool_steps, before_call,

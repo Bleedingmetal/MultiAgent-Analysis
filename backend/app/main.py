@@ -148,6 +148,24 @@ def get_lab_diff(a: str, b: str):
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
 
+@app.get("/api/lab/set")
+def get_lab_set(runs: str):
+    """Only these runs (comma-separated batch ids), scored on the questions all of them graded."""
+    ids = [i.strip() for i in runs.split(",") if i.strip()]
+    chosen = []
+    for batch_id in ids:
+        batch = batches.get(batch_id)
+        if batch is None:
+            raise HTTPException(status_code=404, detail=f"No run with id {batch_id}.")
+        if batch.deleted_at:
+            raise HTTPException(status_code=404, detail=f"Run {batch_id} was deleted. Restore it under Runs to compare it.")
+        chosen.append(batch)
+    try:
+        return lab.run_set(chosen)
+    except lab.LabError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+
+
 @app.get("/api/lab/steadiness")
 def get_lab_steadiness(batch: str):
     """How steady a run's setup is across all its runs (separate runs pool like passes)."""

@@ -52,15 +52,6 @@ Thumbs.db
 *.sw?
 *.local
 
-# Claude Code (local tooling, not part of the project)
-.claude/
-CLAUDE.md
-CLAUDE.local.md
-**/CLAUDE.md
-**/CLAUDE.local.md
-.mcp.json
-skills-lock.json
-
 # Misc
 *.pem
 coverage/
@@ -72,8 +63,7 @@ coverage/
 # Backups written by backend/scripts/rescore_finqa.py
 backend/data/backup-*/
 
-# Impeccable design skill (installed with `npx impeccable install`; the skill, its
-# Claude agents and hooks live in .claude/, ignored above) and the files it writes
+# Files written by the Impeccable design tool
 /PRODUCT.md
 /DESIGN.md
 /.impeccable/

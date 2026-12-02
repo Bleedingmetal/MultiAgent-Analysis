@@ -1,7 +1,8 @@
 "use client"
 
 import Link from "next/link"
-import { useEffect, useMemo, useState } from "react"
+import { usePathname, useRouter, useSearchParams } from "next/navigation"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { ArrowRight } from "@phosphor-icons/react"
 import { LayoutGroup, motion, useReducedMotion } from "motion/react"
 
@@ -10,6 +11,8 @@ import { Bezel, Reveal } from "@/components/product/ui-bits"
 import { type BatchRun, benchmarkName, listBatches, listRuns, primaryAccuracy, type RunResult } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { canManage, DeleteRunButton, RestoreRunButton, useRunOwner } from "@/components/product/delete-run"
+import { btnPrimary } from "@/views/compare"
+import { parseRunIds } from "@/views/run-set"
 
 type Row =
   | { kind: "run"; at: string; run: RunResult }
@@ -18,6 +21,12 @@ type Row =
 type Filter = "all" | "run" | "batch" | "deleted"
 
 const POLL_MS = 2500
+const FINISHED = new Set<BatchRun["status"]>(["completed", "stopped", "cancelled", "interrupted", "failed"])
+const NOBODY = "—"
+const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0265ff]/40"
+
+/** An end-to-end run that can join a comparison: finished, with something graded. */
+const comparable = (b: BatchRun) => FINISHED.has(b.status) && b.summary.passed + b.summary.failed > 0
 
 function formatWhen(iso: string) {
   return new Intl.DateTimeFormat("en-US", {
@@ -36,6 +45,24 @@ function successLabel(run: RunResult) {
 const cell = "px-5 py-3.5"
 
 export default function Runs() {
+  const router = useRouter()
+  const pathname = usePathname()
+  const params = useSearchParams()
+  // The selection and the Ran by filter live in the URL, so a set of runs can be shared
+  const selected = useMemo(() => parseRunIds(params.get("runs")), [params])
+  const by = params.get("by")
+  const setParams = useCallback(
+    (patch: Record<string, string | null>) => {
+      const next = new URLSearchParams(window.location.search)
+      for (const [k, v] of Object.entries(patch)) {
+        if (v == null || v === "") next.delete(k)
+        else next.set(k, v)
+      }
+      const qs = next.toString().replace(/%2C/g, ",")
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false })
+    },
+    [router, pathname],
+  )
   const [runs, setRuns] = useState<RunResult[]>([])
   const [batches, setBatches] = useState<BatchRun[]>([])
   // Soft-deleted runs: hidden everywhere else, listed under "Deleted" to restore
@@ -50,9 +77,9 @@ export default function Runs() {
   async function load() {
     const [res, batchRes, goneRuns, goneBatches] = await Promise.all([
       listRuns(100),
-      listBatches(undefined, 50),
+      listBatches(undefined, 300),
       listRuns(100, true),
-      listBatches(undefined, 50, true),
+      listBatches(undefined, 300, true),
     ])
     setRuns(res.runs)
     setBatches(batchRes.batches)
@@ -85,10 +112,12 @@ export default function Runs() {
       ...(deleted ? deletedRuns : runs).map((run) => ({ kind: "run" as const, at: run.created_at, run })),
       ...(deleted ? deletedBatches : batches).map((batch) => ({ kind: "batch" as const, at: batch.created_at, batch })),
     ]
+    const who = (r: Row) => (r.kind === "run" ? r.run.ran_by : r.batch.ran_by) ?? NOBODY
     return all
       .filter((r) => filter === "all" || filter === "deleted" || r.kind === filter)
+      .filter((r) => !by || who(r) === by)
       .sort((a, b) => b.at.localeCompare(a.at))
-  }, [runs, batches, deletedRuns, deletedBatches, filter])
+  }, [runs, batches, deletedRuns, deletedBatches, filter, by])
 
   const reload = () => load().catch(() => undefined)
   /** Delete (your live runs) or Restore (your deleted runs); nothing for others' runs */
@@ -100,6 +129,16 @@ export default function Runs() {
       <DeleteRunButton runId={id} compact running={running} onDone={reload} />
     )
   }
+
+  const people = useMemo(
+    () => [...new Set([...runs.map((r) => r.ran_by ?? NOBODY), ...batches.map((b) => b.ran_by ?? NOBODY)])].sort(),
+    [runs, batches],
+  )
+  // A comparison is on one task: the first ticked run's
+  const selectedTask = batches.find((b) => selected.includes(b.id))?.benchmark_id ?? null
+  const toggle = (id: string) =>
+    setParams({ runs: (selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]).join(",") || null })
+  const compareHref = `/compare/set?runs=${selected.map(encodeURIComponent).join(",")}`
 
   const enter = (i: number) =>
     reduce
@@ -116,8 +155,10 @@ export default function Runs() {
         <h2 className="text-[32px] font-semibold tracking-[-0.03em] text-mm-dark md:text-[38px]">
           Runs
         </h2>
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <div className="flex flex-wrap items-center gap-3">
         <LayoutGroup id="runs-filter">
-          <div className="seg-track mt-5">
+          <div className="seg-track">
             {(
               [
                 ["all", "All", runs.length + batches.length],
@@ -149,6 +190,52 @@ export default function Runs() {
             ))}
           </div>
         </LayoutGroup>
+          <label className="inline-flex items-center gap-2 text-[13px] text-muted-foreground">
+            Ran by
+            <select
+              value={by ?? ""}
+              onChange={(e) => setParams({ by: e.target.value || null })}
+              className={cn(
+                "h-8 cursor-pointer rounded-[6px] border border-border bg-card px-2 text-[13px] text-mm-dark hover:border-muted-foreground",
+                focusRing,
+              )}
+            >
+              <option value="">Everyone</option>
+              {by && !people.includes(by) ? <option value={by}>{by}</option> : null}
+              {people.map((p) => (
+                <option key={p} value={p}>
+                  {p === NOBODY ? "Not recorded" : p}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+          {selected.length ? (
+            <div className="flex items-center gap-3 text-[13px]" aria-live="polite">
+              <span className="text-mm-dark">
+                {selected.length} {selected.length === 1 ? "run" : "runs"} selected
+              </span>
+              <button
+                type="button"
+                onClick={() => setParams({ runs: null })}
+                className={cn("cursor-pointer rounded-[4px] text-mm-charge hover:underline", focusRing)}
+              >
+                Clear
+              </button>
+              {selected.length >= 2 ? (
+                <Link href={compareHref} className={cn(btnPrimary, "cursor-pointer", focusRing)}>
+                  Compare selected
+                </Link>
+              ) : (
+                <span className={cn(btnPrimary, "cursor-not-allowed opacity-40")} title="Pick at least two end-to-end runs" aria-disabled>
+                  Compare selected
+                </span>
+              )}
+            </div>
+          ) : (
+            <span className="text-[13px] text-muted-foreground">Tick end-to-end runs to compare them</span>
+          )}
+        </div>
       </Reveal>
 
       <Reveal delay={0.06}>
@@ -182,6 +269,9 @@ export default function Runs() {
             <table className="w-full min-w-[990px] text-left text-sm">
               <thead className="border-b border-border bg-muted/40 text-[12px] text-muted-foreground">
                 <tr>
+                  <th className="w-10 py-3.5 pl-5 pr-0">
+                    <span className="sr-only">Select</span>
+                  </th>
                   <th className={cn(cell, "font-medium")}>Run</th>
                   <th className={cn(cell, "font-medium")}>When</th>
                   <th className={cn(cell, "font-medium")}>Ran by</th>
@@ -204,6 +294,17 @@ export default function Runs() {
                       batch={row.batch}
                       motionProps={enter(i)}
                       action={action(row.batch.id, row.batch.ran_by, ["running", "paused"].includes(row.batch.status))}
+                      checked={selected.includes(row.batch.id)}
+                      blocked={
+                        filter === "deleted"
+                          ? "Restore this run to compare it"
+                          : !comparable(row.batch)
+                          ? "Only finished runs with graded questions can be compared"
+                          : selectedTask && row.batch.benchmark_id !== selectedTask
+                            ? `A comparison is on one task; the runs ticked are on ${benchmarkName(selectedTask)}`
+                            : null
+                      }
+                      onToggle={() => toggle(row.batch.id)}
                     />
                   ) : (
                     <motion.tr
@@ -211,6 +312,7 @@ export default function Runs() {
                       {...enter(i)}
                       className="border-b border-border last:border-0 hover:bg-muted/50"
                     >
+                      <td className="w-10 pl-5" />
                       <td className={cell}>
                         <Link
                           href={`/runs/${row.run.id}`}
@@ -264,10 +366,17 @@ function BatchRow({
   batch,
   motionProps,
   action,
+  checked,
+  blocked,
+  onToggle,
 }: {
   batch: BatchRun
   motionProps: React.ComponentProps<typeof motion.tr>
   action?: React.ReactNode
+  checked: boolean
+  /** Why this run can't be ticked, if it can't */
+  blocked: string | null
+  onToggle: () => void
 }) {
   const s = batch.summary
   const running = batch.status === "running"
@@ -277,6 +386,17 @@ function BatchRow({
       {...motionProps}
       className="relative border-b border-border bg-muted/30 shadow-[inset_3px_0_0_var(--color-mm-charge)] last:border-0 hover:bg-muted/50"
     >
+      <td className="w-10 py-3.5 pl-5 pr-0 align-middle">
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={!!blocked && !checked}
+          onChange={onToggle}
+          title={blocked && !checked ? blocked : checked ? "Remove from the comparison" : "Add to the comparison"}
+          aria-label={`Compare ${batch.configuration_name}, ${formatWhen(batch.created_at)}`}
+          className={cn("size-4 cursor-pointer accent-[#0265ff] disabled:cursor-not-allowed disabled:opacity-40", focusRing)}
+        />
+      </td>
       <td className={cell}>
         <Link
           href={`/runs/e2e/${batch.id}`}

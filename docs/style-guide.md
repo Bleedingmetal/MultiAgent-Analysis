@@ -1,9 +1,7 @@
 # Agent Evaluation style guide
 
-How every screen in this app should look, read and behave. It follows the tasteskill app-screen
-rules (`.claude/skills/design-taste-frontend/references/app-screens.md`) and the calls we have made on
-this app. Run `node .claude/skills/design-taste-frontend/scripts/inspect.mjs --app` before shipping a
-screen.
+How every screen in this app should look, read and behave: the tasteskill app-screen rules and
+the calls we have made on this app.
 
 ## 1. The idea
 

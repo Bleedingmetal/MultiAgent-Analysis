@@ -20,6 +20,7 @@ from app.llm import (
     _anthropic_client,
     _gemini_client,
     _is_openai_reasoning_model,
+    thinks,
     _openai_client,
     anthropic_usage,
     openai_cached_tokens,
@@ -70,9 +71,11 @@ def chat_turn(
     require_provider(provider, model)
     s = settings()
     max_tokens = max_tokens or s["max_completion_tokens"]
+    if thinks(provider, model):
+        max_tokens = max(max_tokens, s["anthropic_max_tokens"])
     if provider == "anthropic":
         result = _anthropic_turn(model, system, messages, tools or [], temperature,
-                                 max(max_tokens, s["anthropic_max_tokens"]), trailer, cache_last)
+                                 max_tokens, trailer, cache_last)
     else:
         client = _gemini_client() if provider == "google" else _openai_client()
         result = _openai_turn(client, provider, model, system, messages, tools or [], temperature, max_tokens,

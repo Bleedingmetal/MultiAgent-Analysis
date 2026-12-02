@@ -42,15 +42,15 @@ const TASK: Record<string, string> = {
   "tau-retail": "Customer service",
   fab: "Finance research",
 }
-const task = (id: string) => TASK[id] ?? benchmarkName(id)
+export const task = (id: string) => TASK[id] ?? benchmarkName(id)
 const TARGET_KEY = "lab-target"
 
-const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0265ff]/40"
-const link = cn("cursor-pointer rounded-[4px] font-medium text-mm-charge hover:underline", focusRing)
+export const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0265ff]/40"
+export const link = cn("cursor-pointer rounded-[4px] font-medium text-mm-charge hover:underline", focusRing)
 const quietLink = cn("cursor-pointer rounded-[4px] text-mm-dark underline decoration-border underline-offset-4 hover:decoration-foreground", focusRing)
 const floating = "rounded-[12px] bg-card shadow-[0_2px_8px_rgba(0,23,53,0.06),0_16px_40px_-16px_rgba(0,23,53,0.2)] dark:ring-1 dark:ring-border"
 /** The one ornament: a red tab above each takeaway. */
-const RedTab = () => <span aria-hidden className="block h-1 w-9 rounded-full bg-mm-charge" />
+export const RedTab = () => <span aria-hidden className="block h-1 w-9 rounded-full bg-mm-charge" />
 /** Data blue, lifted in dark mode like the text token. */
 const blueFill = "fill-[#0265ff] dark:fill-[#5b9bff]"
 const blueStroke = "stroke-[#0265ff] dark:stroke-[#5b9bff]"
@@ -68,7 +68,7 @@ function plainError(e: unknown) {
 }
 
 /** Loads by key; a key change or a retry shows loading again. The fetcher must be stable. */
-function useLoad<T>(key: string | null, fetcher: (key: string) => Promise<T>) {
+export function useLoad<T>(key: string | null, fetcher: (key: string) => Promise<T>) {
   const [nonce, setNonce] = useState(0)
   const [state, setState] = useState<{ key: string; data?: T; error?: string } | null>(null)
   const full = key ? `${key}#${nonce}` : null
@@ -273,7 +273,12 @@ export default function Lab() {
             All configurations
             <CaretRight weight="bold" className={cn("size-3.5 transition-transform duration-200", allConfigs && "rotate-90")} aria-hidden />
           </button>
-          <HowThisWorks benches={BENCHES} className="" />
+          <span className="inline-flex items-center gap-5">
+            <Link href="/runs" className={cn("text-[13px]", link)} title="Tick runs on the Runs page, then Compare selected">
+              Compare a set of runs
+            </Link>
+            <HowThisWorks benches={BENCHES} className="" />
+          </span>
         </div>
       </div>
       {allConfigs ? <CompareLenses className="mt-3" /> : null}
@@ -281,7 +286,7 @@ export default function Lab() {
   )
 }
 
-function ErrorLine({ what, message, onRetry }: { what: string; message: string; onRetry: () => void }) {
+export function ErrorLine({ what, message, onRetry }: { what: string; message: string; onRetry: () => void }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border py-4 text-[13px]">
       <span className="text-mm-dark">
@@ -294,7 +299,7 @@ function ErrorLine({ what, message, onRetry }: { what: string; message: string; 
   )
 }
 
-function LeadSkeleton() {
+export function LeadSkeleton() {
   return (
     <div aria-hidden>
       <RedTab />
@@ -307,7 +312,7 @@ function LeadSkeleton() {
 
 /* ── Target ─────────────────────────────────────────────────────────────── */
 
-type Target = { acc: number | null; cost: number | null }
+export type Target = { acc: number | null; cost: number | null }
 
 function parseTarget(accText: string, costText: string): Target {
   const acc = parseFloat(accText)
@@ -436,13 +441,15 @@ function costTicks(lo: number, hi: number, log: boolean) {
   return out
 }
 
-function TradeOffMap({
+export function TradeOffMap({
   runs,
   a,
   b,
   bench,
   target,
   onPick,
+  words = { a: "Before", b: "After" },
+  arrow = true,
 }: {
   runs: LabRunPoint[]
   a: string | null
@@ -450,6 +457,10 @@ function TradeOffMap({
   bench: string
   target: Target
   onPick: (id: string, asBefore: boolean) => void
+  /** What the two marked points are called beside them */
+  words?: { a: string; b: string }
+  /** Draw the change from a to b */
+  arrow?: boolean
 }) {
   const box = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
@@ -541,7 +552,7 @@ function TradeOffMap({
 
   // A chosen point's label sits beside it, on whichever side has room; with no room for the name, just "Before"/"After"
   const pairLabel = (r: LabRunPoint, x: number) => {
-    const word = r.batch_id === b ? "After" : "Before"
+    const word = r.batch_id === b ? words.b : words.a
     const full = `${word} · ${short(r.configuration_name)}`
     const fits = (t: string) => x + 12 + t.length * 6.6 <= W || x - 12 - t.length * 6.6 >= 0
     return fits(full) ? full : word
@@ -600,7 +611,7 @@ function TradeOffMap({
               Accuracy
             </text>
 
-            {before && after ? <ChangeArrow from={pos(before)} to={pos(after)} /> : null}
+            {arrow && before && after ? <ChangeArrow from={pos(before)} to={pos(after)} /> : null}
 
             {order.map((r) => {
               const { x, y } = pos(r)
