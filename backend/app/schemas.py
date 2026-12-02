@@ -241,6 +241,9 @@ class RunResult(BaseModel):
     conversation: list[dict[str, Any]] | None = None
     evaluation: dict[str, Any] | None = None
     db_changes: list[dict[str, Any]] | None = None
+    # Who ran it (their shared-runs folder) and on which computer
+    ran_by: str | None = None
+    machine: str | None = None
 
 
 BatchStatus = Literal[
@@ -389,3 +392,6 @@ class BatchRun(BaseModel):
     summary: BatchSummary = Field(default_factory=BatchSummary)
     configuration: AgentConfiguration | None = None
     items: list[BatchItem] = Field(default_factory=list)
+    # Who ran it (their shared-runs folder) and on which computer
+    ran_by: str | None = None
+    machine: str | None = None

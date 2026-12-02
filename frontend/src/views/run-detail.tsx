@@ -158,6 +158,12 @@ export default function RunDetailPage() {
             </h2>
             <p className="mt-2 font-data text-[12px] text-muted-foreground">
               {formatWhen(run.created_at)}
+              {run.ran_by ? (
+                <>
+                  <span className="mx-2 text-border">/</span>
+                  <span title={run.machine ?? undefined}>Ran by {run.ran_by}</span>
+                </>
+              ) : null}
               <span className="mx-2 text-border">/</span>
               {run.mode}
               {run.parent_run_id ? (

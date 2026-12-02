@@ -1,0 +1,3 @@
+# Runs: one folder per person, each written only by its owner. No line-ending
+# conversion and no text diffs for these large JSON Lines files.
+shared-runs/** -text -diff

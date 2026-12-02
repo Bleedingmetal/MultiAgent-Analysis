@@ -25,6 +25,7 @@ from app import spend_guard
 from app.datasets import registry
 from app.datasets.registry import Task
 from app.runners.dispatch import execute, preflight
+from app import run_dirs
 from app.schemas import (
     BatchAttempt,
     BatchItem,
@@ -35,10 +36,12 @@ from app.schemas import (
     RunResult,
 )
 
+# Where this laptop saves its end-to-end runs: its person's shared-runs folder
+# (app.run_dirs). BATCHES_DIR keeps tests and throwaway servers apart.
 BATCHES_DIR = (
     Path(os.environ["BATCHES_DIR"]).expanduser()
     if os.environ.get("BATCHES_DIR")
-    else Path(__file__).resolve().parents[1] / "data" / "batches"
+    else run_dirs.own_batches_dir()
 )
 
 _lock = threading.Lock()
@@ -48,6 +51,8 @@ _run_index: dict[str, str] = {}
 _cancel: dict[str, threading.Event] = {}
 # Batches paused at the budget check, with everything needed to continue them
 _paused: dict[str, tuple] = {}
+# batch_id -> the folder its files are in (other people's runs live in their own folder)
+_batch_dir: dict[str, Path] = {}
 _loaded = False
 # A projection needs a few results before it means anything
 PROJECTION_MIN_ATTEMPTS = 3
@@ -63,14 +68,28 @@ def _now() -> str:
 
 
 def _meta_path(batch_id: str) -> Path:
-    return BATCHES_DIR / f"{batch_id}.json"
+    return _batch_dir.get(batch_id, BATCHES_DIR) / f"{batch_id}.json"
 
 
 def _runs_path(batch_id: str) -> Path:
-    return BATCHES_DIR / f"{batch_id}.runs.jsonl"
+    return _batch_dir.get(batch_id, BATCHES_DIR) / f"{batch_id}.runs.jsonl"
+
+
+def read_dirs() -> list[Path]:
+    """Folders to read end-to-end runs from: this laptop's first, then everyone else's
+    in shared-runs/ (only BATCHES_DIR when it points somewhere else, as in tests)."""
+    if BATCHES_DIR != run_dirs.own_batches_dir():
+        return [BATCHES_DIR]
+    return [d / "batches" for d in run_dirs.person_dirs()]
+
+
+def is_own(batch_id: str) -> bool:
+    return _batch_dir.get(batch_id, BATCHES_DIR) == BATCHES_DIR
 
 
 def _save(batch: BatchRun) -> None:
+    if not is_own(batch.id):
+        return  # another person's run: their files are theirs to change
     BATCHES_DIR.mkdir(parents=True, exist_ok=True)
     tmp = _meta_path(batch.id).with_suffix(".json.tmp")
     tmp.write_text(batch.model_dump_json(), encoding="utf-8")
@@ -84,15 +103,27 @@ def _ensure_loaded() -> None:
     with _lock:
         if _loaded:
             return
-        if BATCHES_DIR.exists():
-            for path in BATCHES_DIR.glob("*.json"):
+        if BATCHES_DIR == run_dirs.own_batches_dir():
+            run_dirs.migrate_legacy()
+        for folder in read_dirs():
+            if not folder.exists():
+                continue
+            who = run_dirs.owner_of(folder)
+            for path in folder.glob("*.json"):
                 try:
                     batch = BatchRun.model_validate_json(path.read_text(encoding="utf-8"))
                 except Exception:
                     continue
+                if batch.id in _batches:
+                    continue  # the same run copied into two folders: the first wins
+                _batch_dir[batch.id] = folder
+                if not batch.ran_by and who:
+                    batch.ran_by = who
                 if batch.status == "running":
-                    # The server stopped while this batch was running.
-                    _finish(batch, "interrupted", "The server restarted during this run.")
+                    # The server stopped while this batch was running (or, for someone
+                    # else's run, they pushed it before it finished)
+                    _finish(batch, "interrupted", "The server restarted during this run." if is_own(batch.id)
+                            else f"Still running on {batch.ran_by or 'another'} laptop when it was shared.")
                     _save(batch)
                 elif batch.status == "paused":
                     _finish(batch, "stopped", "Paused at the budget check; the server restarted before it was continued.")
@@ -309,6 +340,8 @@ def start(req: BatchRequest) -> BatchRun:
         purpose=req.purpose,
         created_at=_now(),
         models=list(dict.fromkeys(models)),
+        ran_by=run_dirs.owner(),
+        machine=run_dirs.machine(),
         configuration=req.configuration,
         items=[
             BatchItem(
@@ -413,6 +446,7 @@ def _run(
                     )
                     tokens[0] += result.prompt_tokens
                     tokens[1] += result.completion_tokens
+                    result.ran_by, result.machine = batch.ran_by, batch.machine
                     with _runs_path(batch.id).open("a", encoding="utf-8") as f:
                         f.write(result.model_dump_json() + "\n")
                     _run_index[result.id] = batch.id
@@ -544,8 +578,10 @@ def get_run(run_id: str) -> RunResult | None:
         return None
     with _runs_path(batch_id).open(encoding="utf-8") as f:
         for line in f:
-            if f'"id":"{run_id}"' in line:
+            if run_id in line:  # cheap pre-check; the parsed id must still match
                 run = RunResult.model_validate_json(line)
                 if run.id == run_id:
+                    batch = _batches.get(batch_id)
+                    run.ran_by = run.ran_by or (batch.ran_by if batch else None)
                     return run
     return None

@@ -20,6 +20,7 @@ import socket
 import subprocess
 import sys
 import threading
+import getpass
 import json
 import time
 import urllib.request
@@ -43,9 +44,28 @@ def preflight() -> None:
     text = env_file.read_text(encoding="utf-8") if env_file.exists() else ""
     keys = {line.split("=", 1)[0]: line.split("=", 1)[1].strip()
             for line in text.splitlines() if "=" in line and not line.startswith("#")}
+    if not keys.get("RUN_OWNER") and env_file.exists():
+        ask_run_owner(env_file)
     if not any(k and "your-key" not in k for k in (keys.get("OPENAI_API_KEY"), keys.get("ANTHROPIC_API_KEY"))):
         print("WARNING: no OPENAI_API_KEY or ANTHROPIC_API_KEY in backend/.env; the app will open "
               "but runs will fail until a key is added.", flush=True)
+
+
+def ask_run_owner(env_file: Path) -> None:
+    """Ask once whose laptop this is. Runs are saved under shared-runs/<name>/ in the repo,
+    so pushing shares them and the folder says who ran them."""
+    default = getpass.getuser()
+    print("\nYour runs are saved in shared-runs/<your name>/ and shared through git.", flush=True)
+    try:
+        name = input(f"Your name (Enter for '{default}'): ").strip() if sys.stdin.isatty() else ""
+    except EOFError:
+        name = ""
+    name = name or default
+    text = env_file.read_text(encoding="utf-8")
+    lines = [line for line in text.splitlines() if not line.startswith("RUN_OWNER=")]
+    lines.append(f"RUN_OWNER={name}")
+    env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"Saved RUN_OWNER={name} in backend/.env (change it there any time).\n", flush=True)
 
 
 def listening(port: int) -> bool:

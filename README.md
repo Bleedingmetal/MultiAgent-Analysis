@@ -96,6 +96,19 @@ the backend downloads any missing data every time it starts. `npm run setup` and
   isn't public, so scores compare our configurations with each other but not with the vals.ai
   leaderboard.
 
+## Sharing runs with the team
+
+Runs are saved in the repository, one folder per person: `shared-runs/<your name>/`.
+`npm run dev` asks for your name the first time (it is `RUN_OWNER` in `backend/.env`)
+and moves any runs you made before into your folder. The app reads everyone's folders,
+and every run page says who ran it.
+
+- **Share yours:** commit and push `shared-runs/` as you would any change.
+- **Get everyone else's:** `git pull`, then restart the app.
+
+The app only ever writes to your own folder, so pulls never conflict. Keep your name the
+same: changing `RUN_OWNER` starts a new folder.
+
 ## Re-grading FinQA after a scoring fix
 
 When the FinQA checker changes, re-grade the runs you already have instead of paying
@@ -103,7 +116,7 @@ for new ones. It re-checks each stored answer; no model is called.
 
 ```
 npm run regrade:check   # show what would change
-npm run regrade         # apply it (backs up backend/data first), then restart the app
+npm run regrade         # apply it to your own runs (backs them up first), then restart the app
 ```
 
 ## Budgets

@@ -54,6 +54,8 @@ def _settings() -> dict:
         "google_api_key": os.getenv("GOOGLE_API_KEY", ""),
         # Model for anything without its own (provider inferred from the id).
         "default_model": os.getenv("DEFAULT_MODEL", "claude-haiku-5-5"),
+        # Whose runs these are: the folder under shared-runs/ this laptop saves into
+        "run_owner": os.getenv("RUN_OWNER", ""),
         # Used when a node picks OpenAI but no specific model.
         "openai_model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
         "cors_origins": [

@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" width="1200" height="620" font-family="Helvetica Neue, Helvetica, Arial, sans-serif">
+  <title>Agent Evaluation: system context</title>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475069"/>
+    </marker>
+    <style>
+      .name { font-size: 14px; font-weight: 700; fill: #1b2540; }
+      .desc { font-size: 11.5px; fill: #56607a; }
+      .edge { font-size: 11.5px; fill: #2c3654; paint-order: stroke; stroke: #ffffff; stroke-width: 4px; stroke-linejoin: round; }
+      .tech { font-size: 10.5px; fill: #6b7590; paint-order: stroke; stroke: #ffffff; stroke-width: 4px; }
+      .line { stroke: #475069; stroke-width: 1.4; fill: none; }
+      .ext { fill: #f4f5f7; stroke: #8a93a8; stroke-width: 1.2; stroke-dasharray: 5 4; }
+      .person { fill: #dfe6f3; stroke: #1b2540; stroke-width: 1.3; }
+    </style>
+  </defs>
+  <rect width="1200" height="620" fill="#ffffff"/>
+
+  <!-- People -->
+  <g>
+    <circle cx="150" cy="96" r="14" class="person"/>
+    <path d="M126,140 a24,24 0 0 1 48,0 z" class="person"/>
+    <text x="150" y="162" text-anchor="middle" class="name">Team member</text>
+    <text x="150" y="179" text-anchor="middle" class="desc">WPI MQP students: build setups,</text>
+    <text x="150" y="194" text-anchor="middle" class="desc">run benchmarks, debug traces</text>
+
+    <circle cx="150" cy="266" r="14" class="person"/>
+    <path d="M126,310 a24,24 0 0 1 48,0 z" class="person"/>
+    <text x="150" y="332" text-anchor="middle" class="name">Sponsor reviewer</text>
+    <text x="150" y="349" text-anchor="middle" class="desc">MassMutual: which setup wins,</text>
+    <text x="150" y="364" text-anchor="middle" class="desc">and at what cost</text>
+
+    <circle cx="150" cy="436" r="14" class="person"/>
+    <path d="M126,480 a24,24 0 0 1 48,0 z" class="person"/>
+    <text x="150" y="502" text-anchor="middle" class="name">Report reader</text>
+    <text x="150" y="519" text-anchor="middle" class="desc">WPI advisors: how each</text>
+    <text x="150" y="534" text-anchor="middle" class="desc">number was produced</text>
+  </g>
+
+  <!-- People to system -->
+  <path d="M262,150 L416,262" class="line" marker-end="url(#arr)"/>
+  <text x="300" y="196" class="edge">Configures, runs, debugs</text>
+  <path d="M262,320 L416,310" class="line" marker-end="url(#arr)"/>
+  <text x="288" y="306" class="edge">Reviews results</text>
+  <path d="M262,490 L416,358" class="line" marker-end="url(#arr)"/>
+  <text x="300" y="446" class="edge">Audits the evidence</text>
+  <text x="300" y="462" class="tech">web browser</text>
+
+  <!-- System -->
+  <rect x="420" y="232" width="290" height="156" rx="12" fill="#0b4fd6" stroke="#06368f" stroke-width="1.5"/>
+  <text x="565" y="272" text-anchor="middle" font-size="18" font-weight="700" fill="#ffffff">Agent Evaluation</text>
+  <text x="565" y="292" text-anchor="middle" font-size="11" fill="#cfe0ff">[software system]</text>
+  <text x="565" y="318" text-anchor="middle" font-size="12" fill="#ffffff">Builds single- and multi-agent LLM setups,</text>
+  <text x="565" y="335" text-anchor="middle" font-size="12" fill="#ffffff">runs them on finance benchmarks, and</text>
+  <text x="565" y="352" text-anchor="middle" font-size="12" fill="#ffffff">compares accuracy, cost, speed and</text>
+  <text x="565" y="369" text-anchor="middle" font-size="12" fill="#ffffff">reliability</text>
+
+  <!-- External systems -->
+  <g>
+    <rect x="950" y="34" width="220" height="84" rx="10" class="ext"/>
+    <text x="1060" y="62" text-anchor="middle" class="name">LLM provider APIs</text>
+    <text x="1060" y="80" text-anchor="middle" class="desc">Anthropic, OpenAI, Google</text>
+    <text x="1060" y="96" text-anchor="middle" class="desc">answer prompts, request tools</text>
+
+    <rect x="950" y="148" width="220" height="84" rx="10" class="ext"/>
+    <text x="1060" y="176" text-anchor="middle" class="name">SEC EDGAR</text>
+    <text x="1060" y="194" text-anchor="middle" class="desc">full-text search and filing</text>
+    <text x="1060" y="210" text-anchor="middle" class="desc">documents (FAB research)</text>
+
+    <rect x="950" y="262" width="220" height="84" rx="10" class="ext"/>
+    <text x="1060" y="290" text-anchor="middle" class="name">Tavily · Tiingo</text>
+    <text x="1060" y="308" text-anchor="middle" class="desc">web search, price history</text>
+    <text x="1060" y="324" text-anchor="middle" class="desc">(optional, FAB)</text>
+
+    <rect x="950" y="376" width="220" height="84" rx="10" class="ext"/>
+    <text x="1060" y="404" text-anchor="middle" class="name">τ-bench / τ²-bench</text>
+    <text x="1060" y="422" text-anchor="middle" class="desc">store tools, simulated customer,</text>
+    <text x="1060" y="438" text-anchor="middle" class="desc">official grader (Python packages)</text>
+
+    <rect x="950" y="490" width="220" height="84" rx="10" class="ext"/>
+    <text x="1060" y="518" text-anchor="middle" class="name">GitHub</text>
+    <text x="1060" y="536" text-anchor="middle" class="desc">benchmark datasets and</text>
+    <text x="1060" y="552" text-anchor="middle" class="desc">packages (at setup and start)</text>
+  </g>
+
+  <!-- System to externals -->
+  <path d="M710,252 L946,80" class="line" marker-end="url(#arr)"/>
+  <text x="772" y="178" class="edge">Prompts, tool calls</text>
+  <text x="772" y="193" class="tech">HTTPS / JSON</text>
+
+  <path d="M710,282 L946,192" class="line" marker-end="url(#arr)"/>
+  <text x="810" y="236" class="edge">Searches, downloads filings</text>
+
+  <path d="M710,312 L946,304" class="line" marker-end="url(#arr)"/>
+  <text x="790" y="300" class="edge">Queries when keyed</text>
+
+  <path d="M710,342 L946,416" class="line" marker-end="url(#arr)"/>
+  <text x="790" y="398" class="edge">Runs conversations, grades</text>
+  <text x="790" y="413" class="tech">in-process library</text>
+
+  <path d="M710,372 L946,530" class="line" marker-end="url(#arr)"/>
+  <text x="760" y="470" class="edge">Downloads data</text>
+
+  <!-- Legend -->
+  <g transform="translate(420,520)">
+    <rect width="290" height="64" rx="8" fill="#ffffff" stroke="#dfe4ee"/>
+    <circle cx="24" cy="22" r="7" class="person"/>
+    <text x="40" y="26" class="desc">person (user role)</text>
+    <rect x="150" y="14" width="22" height="14" rx="3" fill="#0b4fd6"/>
+    <text x="180" y="26" class="desc">this system</text>
+    <rect x="16" y="38" width="22" height="14" rx="3" class="ext"/>
+    <text x="46" y="50" class="desc">external system</text>
+  </g>
+</svg>

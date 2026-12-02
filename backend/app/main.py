@@ -160,7 +160,7 @@ async def get_repeatability(benchmark: str | None = None, k: int = metrics.DEFAU
     """Reliability (pass^k) and consistency per configuration, over every stored execution."""
     if k < 1 or k > 20:
         raise HTTPException(status_code=400, detail="k must be between 1 and 20")
-    runs = metrics.load_runs(batches.BATCHES_DIR, store.RUNS_FILE)
+    runs = metrics.load_runs(batches.read_dirs(), store.history_files())
     return {"k": k, "groups": metrics.repeatability(runs, benchmark_id=benchmark, k=k)}
 
 

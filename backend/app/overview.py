@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from app import batches as _batches
-from app.batches import BATCHES_DIR
 from app.datasets import registry
 from app.schemas import BatchItem, BatchRequest, BatchRun
 
@@ -31,7 +30,8 @@ MIN_N = 10
 MIN_SHARED = 10
 RECENT = 6
 FINISHED = {"completed", "stopped", "cancelled", "interrupted", "failed"}
-HIDDEN_FILE = BATCHES_DIR.parent / "overview_hidden.json"
+# Per laptop (git-ignored), not shared with the runs
+HIDDEN_FILE = Path(__file__).resolve().parents[1] / "data" / "overview_hidden.json"
 _lock = threading.Lock()
 
 

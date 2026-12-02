@@ -279,6 +279,9 @@ Files: `src/views/configuration-builder-page.tsx`, `src/components/builder/*`,
   default 100,000 characters).
 - FAB prompt chains: first stage researches, later stages work from its notes (calculator only).
 - Measured on 10 FAB questions: $0.091 → $0.029 per question, median 106 s → 80 s.
+- FAB answers can no longer end mid-sentence: the last research round tells the agent to answer now,
+  FAB calls get 16,000 output tokens (`FAB_MAX_OUTPUT_TOKENS`), and an answer still stopped by the
+  limit is flagged on the trace and in the run note.
 - Spend shown per run, per question and per step; cached token counts recorded.
 
 ## 17. Setup and operations
@@ -306,4 +309,29 @@ Files: `src/views/configuration-builder-page.tsx`, `src/components/builder/*`,
   adds Claude.
 - FAB: only the 27 public questions; free EDGAR search instead of sec-api.io; price history and web
   search need keys (not configured so far); one-Haiku judge approximates the official three-model jury.
-- FAB: about 1 in 7 stored answers was cut off (step limit or output limit); being fixed.
+- FAB: 2 of 70 answers stored before 2026-11-30 were cut off (step limit or output limit). Fixed
+  on 2026-11-30: a rerun of both questions gave 4 complete answers.
+
+## 19. Implementation timeline
+
+Rough timeline from the git history (63 commits, 2026-10-01 to 2026-11-30). Dates are commit
+dates; "Who" is the commit author. Commit messages are short, so features are named from the files
+each commit added or changed.
+
+| Dates | Phase | What was built | Who |
+| --- | --- | --- | --- |
+| 2026-10-01 | Project scaffold | React + FastAPI skeleton; first dashboard, configuration list, configuration editor and detail pages; sidebar | Vincent Grassi |
+| 2026-10-01 | Move to Next.js | Frontend converted to Next.js (App Router) with Overview, Benchmarks, Compare, Configurations and Runs routes, first on mock data | Aditya Manoj Krishna |
+| 2026-10-05 – 10-07 | Evaluation framework | Backend settings, dataset registry, single-run executor, spend guard (budgets), run history store, OpenAI client, API client; configuration run panel; run detail page; UI overhaul | Aditya Manoj Krishna |
+| 2026-10-21 | Datasets and FinQA | Benchmark data download script; better FinQA evaluation | Vincent Grassi |
+| 2026-10-26 | Builder | Architecture pipeline view, custom pipeline builder, provider and model lists (UI overhaul part 2) | Aditya Manoj Krishna |
+| 2026-11-02 | Prompt chaining | Prompt-chain architecture and runner, chain trace view, FinQA program parsing and reasoning comparison, design doc | Vincent Grassi |
+| 2026-11-03 | Pipeline engine | One engine for all layouts (chains, router, parallel workers, evaluator loops, tools, vote), multi-provider LLM layer, pricing, tools (calculator, context search), run trace view | Aditya Manoj Krishna |
+| 2026-11-04 | Routing and end-to-end runs | Routing architecture and design doc (Vincent); end-to-end runs (batches) with run panel, results and detail page, run dispatcher, agent prompt presets page, calculator tool (joint) | Vincent Grassi, Aditya Manoj Krishna |
+| 2026-11-09 – 11-11 | τ-bench and setup | τ-bench and τ²-bench retail with the official packages: conversation agent, per-turn LLM calls, conversation view; one-command `setup.py` and `start.py`; quickstart guide; npm scripts at the root; reliability fixes | Aditya Manoj Krishna |
+| 2026-11-15 | Look and feel | Dark mode and theme toggle; new Overview page; hairline illustrations | Aditya Manoj Krishna |
+| 2026-11-16 | Insights and grading | Interactive data exploration on the Overview ("Discover insights") and retail role presets for τ-bench (Vincent); FinQA grader refinements, free re-grading script, spot reruns, fixes for false failures (Aditya) | Vincent Grassi, Aditya Manoj Krishna |
+| 2026-11-19 | Cost and reliability | Cost optimisation and budget fixes; reliability metrics (pass^k, output and execution consistency); FAB research tools, rubric grading and rubric view | Aditya Manoj Krishna |
+| 2026-11-21 | FAB and Overview | Finance Agent Benchmark v2.1 integrated; Overview backend (needs attention, settle a too-close comparison, hide configurations); style guide | Aditya Manoj Krishna |
+| 2026-11-22 | Lab and setup fixes | Lab replaces the Compare page (problems, compare two runs, trade-off map, targets, what changed, fixed/broke, steadiness across runs); FinQA unit-reading fix with re-grade; setup brings older installs up to date; CORS for any localhost port; leftover-copy stop | Aditya Manoj Krishna |
+| 2026-11-30 | Cheaper and faster runs | FAB cost per question down 69% (smaller, better-ranked filing reads; filing cache; tool-loop caching; chain stages work from notes); τ-bench chain caching; Windows-safe backend reload; FAB cut-off answer fix; this feature inventory | Aditya Manoj Krishna |

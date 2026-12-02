@@ -325,20 +325,41 @@ def consistency(group: Group) -> dict[str, Any]:
 # ---- loading ------------------------------------------------------------------------
 
 
-def load_runs(batches_dir: Path, history_file: Path) -> list[RunResult]:
+def load_runs(batches_dirs: Path | list[Path], history_files: Path | list[Path]) -> list[RunResult]:
+    """Every stored execution: end-to-end runs and single runs, from every folder given
+    (everyone's shared-runs folders in the app). A run's folder says who ran it."""
+    from app import run_dirs
+
+    if isinstance(batches_dirs, Path):
+        batches_dirs = [batches_dirs]
+    if isinstance(history_files, Path):
+        history_files = [history_files]
     runs: list[RunResult] = []
-    for path in sorted(batches_dir.glob("*.runs.jsonl")):
-        batch_id = path.name.split(".")[0]
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                run = RunResult.model_validate_json(line)
-                if not run.parent_run_id:  # older runs did not record their end-to-end run
-                    run.parent_run_id = batch_id
-                runs.append(run)
-    if history_file.exists():
-        for line in history_file.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                runs.append(RunResult.model_validate_json(line))
+    seen: set[str] = set()
+    for folder in batches_dirs:
+        who = run_dirs.owner_of(folder)
+        for path in sorted(folder.glob("*.runs.jsonl")):
+            batch_id = path.name.split(".")[0]
+            for line in path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    run = RunResult.model_validate_json(line)
+                    if run.id in seen:
+                        continue
+                    seen.add(run.id)
+                    if not run.parent_run_id:  # older runs did not record their end-to-end run
+                        run.parent_run_id = batch_id
+                    run.ran_by = run.ran_by or who or None
+                    runs.append(run)
+    for history_file in history_files:
+        if history_file.exists():
+            who = run_dirs.owner_of(history_file)
+            for line in history_file.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    run = RunResult.model_validate_json(line)
+                    if run.id not in seen:
+                        seen.add(run.id)
+                        run.ran_by = run.ran_by or who or None
+                        runs.append(run)
     return runs
 
 

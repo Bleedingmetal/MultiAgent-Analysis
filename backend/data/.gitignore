@@ -12,3 +12,6 @@ fab/v2.1/public.csv
 
 # Which configurations are hidden from the Overview (per machine)
 overview_hidden.json
+
+# Marks that this laptop already moved its old runs into shared-runs/ (app.run_dirs)
+.moved-to-shared-runs

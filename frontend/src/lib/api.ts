@@ -181,6 +181,10 @@ export type RunResult = {
   user_prompt?: string | null
   configuration?: RunConfiguration | null
   parent_run_id?: string | null
+  /** Who ran it: their folder under shared-runs/ */
+  ran_by?: string | null
+  /** Computer it ran on */
+  machine?: string | null
   status?: string
   error?: string | null
   // ChainStepTrace for prompt-chain / routing runs, TraceStep for pipeline runs
@@ -427,6 +431,10 @@ export type BatchRun = {
   // Snapshot of the configuration that ran (absent in list responses)
   configuration?: RunConfiguration | null
   items: BatchItem[]
+  /** Who ran it: their folder under shared-runs/ */
+  ran_by?: string | null
+  /** Computer it ran on */
+  machine?: string | null
 }
 
 export function createBatch(body: {

@@ -1,23 +1,51 @@
 from __future__ import annotations
 
-import json
 import os
 import threading
 from pathlib import Path
 
+from app import run_dirs
 from app.schemas import RunResult
 
-# RUNS_DIR lets tests and throwaway servers keep their runs out of real history.
+# Per-laptop files that are not runs (spend.json). RUNS_DIR lets tests and throwaway
+# servers keep their runs out of real history: then single runs live there too.
 DATA_DIR = (
     Path(os.environ["RUNS_DIR"]).expanduser()
     if os.environ.get("RUNS_DIR")
     else Path(__file__).resolve().parents[1] / "data" / "runs"
 )
-RUNS_FILE = DATA_DIR / "history.jsonl"
+# Where this laptop's single runs are saved: its person's shared-runs folder
+RUNS_FILE = DATA_DIR / "history.jsonl" if os.environ.get("RUNS_DIR") else run_dirs.own_history_file()
 
 _lock = threading.Lock()
 _runs: list[RunResult] = []
 _loaded = False
+
+
+def history_files() -> list[Path]:
+    """Every person's single-run history (only RUNS_FILE when RUNS_DIR is set)."""
+    if os.environ.get("RUNS_DIR"):
+        return [RUNS_FILE]
+    return [d / "history.jsonl" for d in run_dirs.person_dirs()]
+
+
+def read_history(path: Path) -> list[RunResult]:
+    runs: list[RunResult] = []
+    if not path.exists():
+        return runs
+    who = run_dirs.owner_of(path)
+    with path.open(encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            try:
+                run = RunResult.model_validate_json(line)
+            except Exception:
+                continue
+            if not run.ran_by and who:
+                run.ran_by = who
+            runs.append(run)
+    return runs
 
 
 def _ensure_loaded() -> None:
@@ -27,33 +55,30 @@ def _ensure_loaded() -> None:
     with _lock:
         if _loaded:
             return
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        if RUNS_FILE.exists():
-            loaded: list[RunResult] = []
-            with RUNS_FILE.open(encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        loaded.append(RunResult.model_validate_json(line))
-                    except Exception:
-                        continue
-            # newest first
-            loaded.reverse()
-            _runs.extend(loaded)
+        if not os.environ.get("RUNS_DIR"):
+            run_dirs.migrate_legacy()
+        seen: set[str] = set()
+        loaded: list[RunResult] = []
+        for path in history_files():
+            for run in read_history(path):
+                if run.id not in seen:
+                    seen.add(run.id)
+                    loaded.append(run)
+        # newest first, across everyone's files
+        loaded.sort(key=lambda r: r.created_at or "", reverse=True)
+        _runs.extend(loaded)
         _loaded = True
 
 
 def add_run(run: RunResult) -> RunResult:
     _ensure_loaded()
+    run.ran_by = run.ran_by or run_dirs.owner()
+    run.machine = run.machine or run_dirs.machine()
     with _lock:
         _runs.insert(0, run)
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        RUNS_FILE.parent.mkdir(parents=True, exist_ok=True)
         with RUNS_FILE.open("a", encoding="utf-8") as f:
             f.write(run.model_dump_json() + "\n")
-        # memory bound
-        del _runs[500:]
     return run
 
 

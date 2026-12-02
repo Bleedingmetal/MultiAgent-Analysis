@@ -319,6 +319,12 @@ export default function BatchDetailPage() {
               <span className="font-data text-[12px]">{batch.id}</span>
               <span className="mx-2 text-border">/</span>
               {when(batch.created_at)}
+              {batch.ran_by ? (
+                <>
+                  <span className="mx-2 text-border">/</span>
+                  <span title={batch.machine ?? undefined}>Ran by {batch.ran_by}</span>
+                </>
+              ) : null}
             </p>
           </div>
           <div className="flex flex-wrap gap-2.5">

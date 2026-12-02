@@ -147,11 +147,12 @@ export default function Runs() {
               </Link>
             </div>
           ) : (
-            <table className="w-full min-w-[860px] text-left text-sm">
+            <table className="w-full min-w-[940px] text-left text-sm">
               <thead className="border-b border-border bg-muted/40 text-[12px] text-muted-foreground">
                 <tr>
                   <th className={cn(cell, "font-medium")}>Run</th>
                   <th className={cn(cell, "font-medium")}>When</th>
+                  <th className={cn(cell, "font-medium")}>Ran by</th>
                   <th className={cn(cell, "font-medium")}>Config</th>
                   <th className={cn(cell, "font-medium")}>Benchmark</th>
                   <th className={cn(cell, "font-medium")}>Model</th>
@@ -180,6 +181,9 @@ export default function Runs() {
                       </td>
                       <td className={cn(cell, "whitespace-nowrap text-muted-foreground")}>
                         {formatWhen(row.run.created_at)}
+                      </td>
+                      <td className={cn(cell, "whitespace-nowrap text-muted-foreground")} title={row.run.machine ?? undefined}>
+                        {row.run.ran_by ?? "—"}
                       </td>
                       <td className={cn(cell, "font-medium text-mm-dark")}>{row.run.configuration_name}</td>
                       <td className={cn(cell, "text-muted-foreground")}>{benchmarkName(row.run.benchmark_id)}</td>
@@ -242,6 +246,9 @@ function BatchRow({
         </span>
       </td>
       <td className={cn(cell, "whitespace-nowrap text-muted-foreground")}>{formatWhen(batch.created_at)}</td>
+      <td className={cn(cell, "whitespace-nowrap text-muted-foreground")} title={batch.machine ?? undefined}>
+        {batch.ran_by ?? "—"}
+      </td>
       <td className={cn(cell, "font-medium text-mm-dark")}>{batch.configuration_name}</td>
       <td className={cn(cell, "text-muted-foreground")}>
         {benchmarkName(batch.benchmark_id)} · {batch.size}

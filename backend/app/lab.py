@@ -163,9 +163,9 @@ def _sent_prompt(b: BatchRun) -> str:
     """A digest of the system prompt the run actually sent (the app adds the task's own
     instructions at run time, so it is not in the saved configuration). Read from the
     run's first stored execution, as app.metrics groups them."""
-    from app.batches import BATCHES_DIR  # here, not at import: batches imports this module's peers
+    from app.batches import _runs_path  # here, not at import: batches imports this module's peers
 
-    path = BATCHES_DIR / f"{b.id}.runs.jsonl"
+    path = _runs_path(b.id)
     try:
         stamp = path.stat().st_mtime
     except OSError:
