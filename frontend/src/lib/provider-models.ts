@@ -24,7 +24,6 @@ export const PROVIDER_MODELS: Record<
     { id: "gpt-4o", label: "gpt-4o (older)" },
     { id: "gpt-4.1-mini", label: "gpt-4.1-mini (older)" },
     { id: "gpt-4.1", label: "gpt-4.1 (older)" },
-    { id: "o4-mini", label: "o4-mini (older)" },
   ],
   anthropic: [
     { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },

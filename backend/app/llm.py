@@ -235,6 +235,12 @@ def _openai_turn(
     max_tool_steps: int,
     before_call: BeforeCall | None,
 ) -> LLMResult:
+    if provider == "openai" and _is_openai_reasoning_model(model):
+        # Chat Completions refuses tools while these models reason; see app.openai_responses
+        from app import openai_responses
+
+        return openai_responses.tool_loop(client, model, system, user, tools, tool_executor,
+                                          max_tool_steps, before_call, max_tokens, FINAL_ROUND_NOTE)
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system},
         {"role": "user", "content": user},

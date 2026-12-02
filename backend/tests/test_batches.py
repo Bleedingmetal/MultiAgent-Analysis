@@ -99,6 +99,24 @@ class BatchTests(unittest.TestCase):
             batch = batches.start(BatchRequest(configuration=CONFIG, **kwargs))
             return wait(batch.id)
 
+    def test_a_setup_that_cannot_run_stops_after_three_identical_errors(self) -> None:
+        batch = self.start(lambda i: "raise", size=10, concurrency=1)
+        self.assertEqual(batch.status, "stopped")
+        self.assertIn("first 3 questions all failed with the same error", batch.stop_reason)
+        self.assertIn("provider exploded", batch.stop_reason)
+        self.assertEqual(batch.summary.errors, 3)
+        self.assertEqual(sum(1 for i in batch.items if i.status == "skipped"), 7)
+
+    def test_errors_after_an_answer_never_stop_a_run(self) -> None:
+        batch = self.start(lambda i: "pass" if i == 0 else "raise", size=6, concurrency=1)
+        self.assertEqual(batch.status, "completed")
+        self.assertEqual(batch.summary.errors, 5)
+
+    def test_different_errors_do_not_stop_a_run(self) -> None:
+        # Mixed failures look like flaky questions, not a broken setup
+        batch = self.start(lambda i: "raise" if i % 2 else "error", size=6, concurrency=1)
+        self.assertEqual(batch.status, "completed")
+
     def test_summary_counts_rates_and_costs(self) -> None:
         pattern = ["pass", "pass", "fail", "error", "raise"]
         batch = self.start(lambda i: pattern[i % 5], size=10, concurrency=3)

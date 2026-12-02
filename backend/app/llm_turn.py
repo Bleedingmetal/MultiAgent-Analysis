@@ -91,6 +91,11 @@ def chat_turn(
 
 def _openai_turn(client, provider, model, system, messages, tools, temperature, max_tokens,
                  trailer=None) -> TurnResult:
+    if provider == "openai" and _is_openai_reasoning_model(model):
+        # Chat Completions refuses tools while these models reason; see app.openai_responses
+        from app import openai_responses
+
+        return openai_responses.chat_turn(client, model, system, messages, tools, max_tokens, trailer)
     wire: list[dict[str, Any]] = [{"role": "system", "content": system}]
     for m in messages:
         if m["role"] == "assistant":

@@ -365,6 +365,24 @@ def start(req: BatchRequest) -> BatchRun:
     return batch
 
 
+# A setup that cannot run (a model that rejects a request, a missing key) fails every
+# question the same way. Once this many have, with none answered, the run stops.
+BROKEN_SETUP_ERRORS = 3
+
+
+def _broken_setup(batch: BatchRun) -> str | None:
+    """Why to stop: the first BROKEN_SETUP_ERRORS attempts all errored identically and
+    nothing has been answered yet. A one-off error in a working run never stops it."""
+    attempts = [a for i in batch.items for a in i.attempts]
+    if len(attempts) < BROKEN_SETUP_ERRORS or any(a.status != "error" for a in attempts):
+        return None
+    errors = {(a.error or "")[:160] for a in attempts}
+    if len(errors) != 1:
+        return None
+    return (f"Stopped after the first {len(attempts)} questions all failed with the same error, so the "
+            f"setup cannot run as it is: {next(iter(errors))}")
+
+
 def _run(
     batch: BatchRun,
     tasks: list[Task],
@@ -461,6 +479,9 @@ def _run(
                         ),
                         passes=req.passes,
                     )
+                reason = _broken_setup(batch)
+                if reason and not stop_reason:
+                    stop_reason.append(reason)
                 batch.summary = summarize(
                     batch, elapsed_sec=time.perf_counter() - t0, tokens=(tokens[0], tokens[1])
                 )
