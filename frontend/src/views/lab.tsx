@@ -1214,6 +1214,13 @@ export function TradeOffMap({
       return { id: r.batch_id, x0: x - 7, x1: x + 7, y0: y - 7, y1: y + 7 }
     })
     const taken: Box[] = []
+    // Points along the best-trade-offs line, so no name sits on it
+    const linePts: { x: number; y: number }[] = []
+    for (let i = 1; i < frontier.length; i++) {
+      const p = pos(frontier[i - 1]), q = pos(frontier[i])
+      const steps = Math.max(2, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) / 6))
+      for (let k = 0; k <= steps; k++) linePts.push({ x: p.x + ((q.x - p.x) * k) / steps, y: p.y + ((q.y - p.y) * k) / steps })
+    }
     const out: { r: LabRunPoint; x: number; y: number; anchor: "start" | "middle" | "end"; text: string }[] = []
     // A few runs (chosen ones, say) all get names; a crowd only its best trade-offs
     const candidates = placed.length <= 8 ? [...frontier, ...placed.filter((r) => !frontier.includes(r))] : frontier
@@ -1233,7 +1240,8 @@ export function TradeOffMap({
         ({ box }) =>
           box.x0 >= m.l && box.x1 <= W - m.r && box.y0 >= m.t - 6 && box.y1 <= height - m.b &&
           !taken.some((t) => hit(box, t)) &&
-          !dots.some((d) => d.id !== r.batch_id && hit(box, d)),
+          !dots.some((d) => d.id !== r.batch_id && hit(box, d)) &&
+          !linePts.some((p) => p.x > box.x0 && p.x < box.x1 && p.y > box.y0 && p.y < box.y1),
       )
       if (!spot) continue
       taken.push(spot.box)
@@ -1360,10 +1368,7 @@ export function TradeOffMap({
                       x={labelSide(r, x) === "left" ? -12 : 12}
                       y={close ? (role === "after" ? 18 : -10) : 4}
                       textAnchor={labelSide(r, x) === "left" ? "end" : "start"}
-                      paintOrder="stroke"
-                      strokeWidth={4}
-                      strokeLinejoin="round"
-                      className={cn("stroke-card", role === "after" ? redFill : "fill-foreground")}
+                      className={cn("font-medium", role === "after" ? redFill : "fill-foreground")}
                       style={{ fontSize: 12 }}
                     >
                       {pairLabel(r, x)}
@@ -1379,10 +1384,7 @@ export function TradeOffMap({
                 x={n.x}
                 y={n.y}
                 textAnchor={n.anchor}
-                paintOrder="stroke"
-                strokeWidth={4}
-                strokeLinejoin="round"
-                className="pointer-events-none fill-foreground stroke-card font-medium"
+                className="pointer-events-none fill-foreground font-medium"
                 style={{ fontSize: 12 }}
                 aria-hidden
               >
@@ -1412,25 +1414,43 @@ export function TradeOffMap({
 
       <ul className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-muted-foreground" aria-label="Legend">
         {hl ? (
-          <li className="inline-flex items-center gap-1.5">
-            <svg width="10" height="10" aria-hidden>
-              <circle cx="5" cy="5" r="4.5" className={blueFill} />
-            </svg>
-            {splitPick(hl).v}
-          </li>
-        ) : null}
-        <li className="inline-flex items-center gap-1.5">
-          <svg width="10" height="10" aria-hidden>
-            <circle cx="5" cy="5" r="4.5" className={hl ? DOT.dim.fill : DOT.single.fill} />
-          </svg>
-          Single agent
-        </li>
-        <li className="inline-flex items-center gap-1.5">
-          <svg width="10" height="10" aria-hidden>
-            <rect x="1" y="1" width="8" height="8" rx="1.5" className={hl ? DOT.dim.fill : DOT.multi.fill} />
-          </svg>
-          Multi-agent
-        </li>
+          <>
+            <li className="inline-flex items-center gap-1.5">
+              <svg width="10" height="10" aria-hidden>
+                <circle cx="5" cy="5" r="4.5" className={blueFill} />
+              </svg>
+              {splitPick(hl).v}
+            </li>
+            <li className="inline-flex items-center gap-1.5">
+              <svg width="10" height="10" aria-hidden>
+                <circle cx="5" cy="5" r="4.5" className={DOT.dim.fill} />
+              </svg>
+              Everything else
+            </li>
+            <li className="inline-flex items-center gap-1.5">
+              <svg width="22" height="10" aria-hidden>
+                <circle cx="5" cy="5" r="4" className="fill-none stroke-muted-foreground" strokeWidth="1.2" />
+                <rect x="13" y="1" width="8" height="8" rx="1.5" className="fill-none stroke-muted-foreground" strokeWidth="1.2" />
+              </svg>
+              Single or multi-agent
+            </li>
+          </>
+        ) : (
+          <>
+            <li className="inline-flex items-center gap-1.5">
+              <svg width="10" height="10" aria-hidden>
+                <circle cx="5" cy="5" r="4.5" className={DOT.single.fill} />
+              </svg>
+              Single agent
+            </li>
+            <li className="inline-flex items-center gap-1.5">
+              <svg width="10" height="10" aria-hidden>
+                <rect x="1" y="1" width="8" height="8" rx="1.5" className={DOT.multi.fill} />
+              </svg>
+              Multi-agent
+            </li>
+          </>
+        )}
         <li className="inline-flex items-center gap-1.5">
           <svg width="10" height="10" aria-hidden>
             <circle cx="5" cy="5" r="3.8" className={cn("fill-none", hl ? DOT.dim.stroke : DOT.single.stroke)} strokeWidth="1.5" />
