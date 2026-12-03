@@ -597,6 +597,16 @@ def all_batches() -> list[BatchRun]:
     return rows
 
 
+def agent_count(batch_id: str) -> int | None:
+    """How many model nodes the run's configuration had (its agents, router included)."""
+    with _lock:
+        batch = _batches.get(batch_id)
+        config = batch.configuration if batch else None
+    if not config:
+        return None
+    return sum(1 for n in config.nodes if n.modelSettings and n.modelSettings.model) or None
+
+
 def get_run(run_id: str) -> RunResult | None:
     """Full run for one question of a batch."""
     _ensure_loaded()

@@ -76,7 +76,79 @@ def _plural(n: int, word: str) -> str:
 
 
 def run_point(b: BatchRun) -> dict[str, Any]:
-    return {**overview._figures(b), "complete": complete(b)}
+    return {**overview._figures(b), **chart_metrics(b), "complete": complete(b)}
+
+
+# ---- metrics for the customizable charts ------------------------------------------------
+
+_USAGE_CACHE: dict[tuple[str, float], dict[str, float | None]] = {}
+
+
+def _usage(b: BatchRun) -> dict[str, float | None]:
+    """Per-question averages read from the run's stored executions (tokens, model calls,
+    tool calls). Cached by file time, since the file only changes while a run is going."""
+    from app.batches import _runs_path  # here, not at import: batches imports this module's peers
+
+    empty: dict[str, float | None] = {"tokens_per_question": None, "llm_calls_per_question": None,
+                                      "tool_calls_per_question": None}
+    path = _runs_path(b.id)
+    try:
+        stamp = path.stat().st_mtime
+    except OSError:
+        return empty
+    if (b.id, stamp) not in _USAGE_CACHE:
+        n = tokens = calls = tools = 0
+        with path.open(encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                run = json.loads(line)
+                n += 1
+                tokens += (run.get("prompt_tokens") or 0) + (run.get("completion_tokens") or 0)
+                calls += run.get("llm_calls") or 0
+                tools += sum(len(s.get("tool_calls") or []) for s in run.get("steps") or [])
+        _USAGE_CACHE[(b.id, stamp)] = empty if not n else {
+            "tokens_per_question": tokens / n, "llm_calls_per_question": calls / n,
+            "tool_calls_per_question": tools / n,
+        }
+    return _USAGE_CACHE[(b.id, stamp)]
+
+
+def _quantile(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    k = (len(ordered) - 1) * q
+    lo, hi = int(k), min(int(k) + 1, len(ordered) - 1)
+    return ordered[lo] + (ordered[hi] - ordered[lo]) * (k - lo)
+
+
+def chart_metrics(b: BatchRun) -> dict[str, Any]:
+    """Everything a chart axis can show for one run, plus what it can be grouped by.
+    Reliability figures need more than one pass; they are None otherwise."""
+    from app.batches import agent_count  # here, not at import (see _usage)
+
+    s = b.summary
+    attempts = [a for i in b.items for a in i.attempts]
+    answered = [a for a in attempts if a.status != "error"]
+    latencies = [a.latency_sec for a in answered if a.latency_sec]
+    repeated = b.passes > 1
+    settled = [i for i in b.items if i.status in {"passed", "failed", "mixed"}]
+    return {
+        "cost_usd": s.cost_usd,
+        "cost_per_question_usd": (s.cost_usd / len(attempts)) if attempts else None,
+        "time_p50_sec": _quantile(latencies, 0.5),
+        "time_p95_sec": _quantile(latencies, 0.95),
+        "right_every_pass": s.pass_all_rate if repeated else None,
+        "same_result_every_pass": (sum(1 for i in settled if i.status != "mixed") / len(settled))
+        if repeated and settled else None,
+        "error_rate": (len(attempts) - len(answered)) / len(attempts) if attempts else None,
+        "agents": agent_count(b.id),
+        **_usage(b),
+        "ran_by": b.ran_by,
+        "multi_agent": b.architecture != "single-agent",
+        "architecture_name": arch_name(b.architecture),
+    }
 
 
 def _graded(b: BatchRun) -> bool:

@@ -7,15 +7,16 @@
  * right column lists the problems to look into. Below the fold: what changed in the setup and which
  * questions the change fixed or broke, then every configuration behind a disclosure.
  *
- * Everything chosen lives in the URL (?benchmark=finqa&a=<before>&b=<after>&acc=90&cost=0.01), so
- * a link opens the same view. The target is also kept per viewer in localStorage.
+ * Everything chosen lives in the URL (?benchmark=finqa&a=<before>&b=<after>, the chart's axes x and y,
+ * chart=bars, hl, only, since, and target=accuracy:0.9,cost_per_correct_usd:0.01), so a link opens the
+ * same view. The target is also kept per viewer in localStorage.
  */
 
 import Link from "next/link"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type React from "react"
-import { ArrowRight, CaretRight, CheckCircle, XCircle } from "@phosphor-icons/react"
+import { ArrowRight, ArrowsLeftRight, CaretRight, CheckCircle, FunnelSimple, ListChecks, XCircle } from "@phosphor-icons/react"
 
 import { pct, secs, usd, when } from "@/components/product/batch-results"
 import {
@@ -31,6 +32,24 @@ import {
   getLabRuns,
   taskNoun,
 } from "@/lib/api"
+import {
+  GROUPS,
+  type GroupKey,
+  METRICS,
+  type MetricKey,
+  canLog,
+  fmt,
+  groupOptions,
+  groupValues,
+  isMetricKey,
+  isPct,
+  latestPerSetup,
+  metric,
+  metricLabel,
+  tick,
+  value,
+} from "@/lib/run-metrics"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { CompareLenses, HowThisWorks, MIN_N, arch, btnPrimary, btnQuiet, surface } from "@/views/compare"
 
@@ -56,6 +75,14 @@ const blueFill = "fill-[#0265ff] dark:fill-[#5b9bff]"
 const blueStroke = "stroke-[#0265ff] dark:stroke-[#5b9bff]"
 const redFill = "fill-[#0265ff] dark:fill-[#5b9bff]"
 const redStroke = "stroke-[#0265ff] dark:stroke-[#5b9bff]"
+
+/** The map's dots: single-agent runs in light slate, multi-agent in a softer blue than the accent, so
+ * the two kinds read apart on either ground; the accent stays for the chosen pair and a highlight. */
+const DOT = {
+  single: { fill: "fill-[#7b8ba3] dark:fill-[#c3cfdf]", stroke: "stroke-[#7b8ba3] dark:stroke-[#c3cfdf]" },
+  multi: { fill: "fill-[#5b8de6] dark:fill-[#86b0ff]", stroke: "stroke-[#5b8de6] dark:stroke-[#86b0ff]" },
+  dim: { fill: "fill-[#c9d3df] dark:fill-[#4a5b6e]", stroke: "stroke-[#c9d3df] dark:stroke-[#4a5b6e]" },
+}
 
 const isMulti = (r: Pick<LabRunPoint, "architecture">) => r.architecture !== "single-agent"
 const archLabel = (r: Pick<LabRunPoint, "architecture">) => (isMulti(r) ? `Multi-agent (${arch(r.architecture).label})` : "Single agent")
@@ -152,6 +179,9 @@ export default function Lab() {
   }, [a, b, runs.data, setParams])
 
   const target = useTarget(setParams)
+  // What the chart shows lives in the URL too, so a link opens the same chart
+  const view = viewFromParams(params)
+  const onView = (patch: Partial<ExplorerView>) => setParams(viewToParams({ ...view, ...patch }))
   const [allConfigs, setAllConfigs] = useState(false)
 
   useEffect(() => {
@@ -189,7 +219,7 @@ export default function Lab() {
       </Link>
     </p>
   ) : (
-    <TradeOffMap runs={list} a={a} b={b} bench={bench} target={target.value} onPick={pick} />
+    <ChartExplorer runs={list} bench={bench} view={view} onView={onView} target={target} pair={{ a, b, onPick: pick }} />
   )
 
   return (
@@ -247,14 +277,15 @@ export default function Lab() {
           )}
 
           <PairLine runs={list} loaded={!!runs.data} a={a} b={b} bench={bench} onChange={setParams} />
-
-          <div className="mt-9">{map}</div>
-          {list.length ? <TargetSentence target={target} /> : null}
         </section>
 
         <aside className="min-w-0" aria-label="Problems to look into">
           <Problems state={problems} items={rest} current={pair} onOpen={open} />
         </aside>
+
+        <section className="min-w-0 border-t border-border pt-8 lg:col-span-2" aria-label="Every run, charted">
+          {map}
+        </section>
       </div>
 
       {/* Below the opening row: what changed, and the questions it fixed or broke */}
@@ -312,60 +343,116 @@ export function LeadSkeleton() {
 
 /* ── Target ─────────────────────────────────────────────────────────────── */
 
-export type Target = { acc: number | null; cost: number | null }
+/** A threshold per metric, in the metric's own units (rates as fractions). */
+export type Target = Partial<Record<MetricKey, number>>
 
-function parseTarget(accText: string, costText: string): Target {
-  const acc = parseFloat(accText)
-  const cost = parseFloat(costText.replace(/^\$/, ""))
-  return {
-    acc: Number.isFinite(acc) && acc > 0 && acc <= 100 ? acc / 100 : null,
-    cost: Number.isFinite(cost) && cost > 0 ? cost : null,
+const TARGET_PARAM = "target"
+
+/** "accuracy:0.9,cost_per_correct_usd:0.01" ⇄ { accuracy: 0.9, … } */
+function readTarget(text: string | null): Target {
+  const out: Target = {}
+  for (const part of (text ?? "").split(",")) {
+    const [k, v] = part.split(":")
+    const n = parseFloat(v)
+    if (isMetricKey(k) && Number.isFinite(n)) out[k] = n
   }
+  return out
+}
+const writeTarget = (t: Target) =>
+  Object.entries(t)
+    .filter(([, v]) => v != null)
+    .map(([k, v]) => `${k}:${v}`)
+    .join(",")
+
+/** What a target box shows: percent for rates, plain numbers otherwise. */
+const toText = (key: MetricKey, v: number | undefined) => (v == null ? "" : isPct(key) ? String(Number((v * 100).toFixed(2))) : String(v))
+function fromText(key: MetricKey, text: string): number | null {
+  const n = parseFloat(text.replace(/^\$/, ""))
+  if (!Number.isFinite(n) || n < 0) return null
+  if (isPct(key)) return n > 0 && n <= 100 ? n / 100 : null
+  return n > 0 ? n : null
 }
 
-/** The target, from the URL first, else this viewer's last one; edits go to both. */
+/** The target, from the URL first, else this viewer's last one; edits go to both. Older links
+ * and saved targets (acc=90&cost=0.01) still open as accuracy and cost per correct answer. */
 function useTarget(setParams: (patch: Record<string, string | null>) => void) {
   const params = useSearchParams()
-  const [accText, setAccText] = useState(() => params.get("acc") ?? "")
-  const [costText, setCostText] = useState(() => params.get("cost") ?? "")
+  const [target, setTarget] = useState<Target>(() => {
+    const t = readTarget(params.get(TARGET_PARAM))
+    const acc = parseFloat(params.get("acc") ?? "")
+    const cost = parseFloat(params.get("cost") ?? "")
+    if (Number.isFinite(acc) && t.accuracy == null) t.accuracy = acc / 100
+    if (Number.isFinite(cost) && t.cost_per_correct_usd == null) t.cost_per_correct_usd = cost
+    return t
+  })
   const restored = useRef(false)
 
   useEffect(() => {
     if (restored.current) return
     restored.current = true
-    if (params.get("acc") || params.get("cost")) return
+    if (Object.keys(target).length) return
     try {
-      const saved = JSON.parse(window.localStorage.getItem(TARGET_KEY) ?? "null") as { acc?: string; cost?: string } | null
-      if (saved && (saved.acc || saved.cost)) {
-        setAccText(saved.acc ?? "")
-        setCostText(saved.cost ?? "")
-        setParams({ acc: saved.acc || null, cost: saved.cost || null })
+      const raw = JSON.parse(window.localStorage.getItem(TARGET_KEY) ?? "null") as Record<string, unknown> | null
+      if (!raw) return
+      const saved: Target =
+        typeof raw.target === "string"
+          ? readTarget(raw.target)
+          : {
+              ...(raw.acc ? { accuracy: parseFloat(String(raw.acc)) / 100 } : {}),
+              ...(raw.cost ? { cost_per_correct_usd: parseFloat(String(raw.cost)) } : {}),
+            }
+      if (Object.keys(saved).length) {
+        setTarget(saved)
+        setParams({ [TARGET_PARAM]: writeTarget(saved), acc: null, cost: null })
       }
     } catch {
       /* storage unavailable: no saved target */
     }
-  }, [params, setParams])
+  }, [target, setParams])
 
-  const update = (next: { acc?: string; cost?: string }) => {
-    const acc = next.acc ?? accText
-    const cost = next.cost ?? costText
-    if (next.acc !== undefined) setAccText(acc)
-    if (next.cost !== undefined) setCostText(cost)
-    setParams({ acc: acc || null, cost: cost || null })
+  const save = (next: Target) => {
+    setTarget(next)
+    setParams({ [TARGET_PARAM]: writeTarget(next) || null, acc: null, cost: null })
     try {
-      window.localStorage.setItem(TARGET_KEY, JSON.stringify({ acc, cost }))
+      window.localStorage.setItem(TARGET_KEY, JSON.stringify({ target: writeTarget(next) }))
     } catch {
       /* storage unavailable: the URL still carries it */
     }
   }
-  return { accText, costText, update, value: parseTarget(accText, costText) }
+  return {
+    value: target,
+    set: (key: MetricKey, v: number | null) => {
+      const next = { ...target }
+      if (v == null) delete next[key]
+      else next[key] = v
+      save(next)
+    },
+    clear: (keys: MetricKey[]) => {
+      const next = { ...target }
+      for (const k of keys) delete next[k]
+      save(next)
+    },
+  }
 }
 
-function TargetSentence({ target }: { target: ReturnType<typeof useTarget> }) {
+/** "Target: Accuracy at least [90] %, Cost per correct answer at most $[0.01]", for whichever axes are
+ * showing and have a better direction. */
+function TargetSentence({
+  target,
+  keys,
+  bench,
+}: {
+  target: ReturnType<typeof useTarget>
+  keys: MetricKey[]
+  bench: string
+}) {
   const input =
     "h-7 rounded-[6px] border border-border bg-card px-1.5 text-right font-data text-[12px] text-mm-dark placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0265ff]/40"
-  const set = target.value.acc != null || target.value.cost != null
+  const axes = keys.filter((k, i) => metric(k).better && keys.indexOf(k) === i)
+  const set = axes.some((k) => target.value[k] != null)
   const [open, setOpen] = useState(false)
+  const [drafts, setDrafts] = useState<Partial<Record<MetricKey, string>>>({})
+  if (!axes.length) return null
   if (!set && !open) {
     return (
       <button type="button" onClick={() => setOpen(true)} className={cn("mt-3 text-[12px]", quietLink)}>
@@ -375,36 +462,41 @@ function TargetSentence({ target }: { target: ReturnType<typeof useTarget> }) {
   }
   return (
     <p className="mt-3 flex flex-wrap items-center gap-x-1.5 gap-y-2 text-[12px] text-muted-foreground">
-      <span>Target: at least</span>
-      <label className="inline-flex items-center gap-1">
-        <span className="sr-only">Accuracy target, percent</span>
-        <input
-          inputMode="decimal"
-          value={target.accText}
-          onChange={(e) => target.update({ acc: e.target.value.replace(/[^\d.]/g, "") })}
-          placeholder="any"
-          autoFocus={!set}
-          className={cn(input, "w-[4.5ch] min-w-11")}
-        />
-        <span>%</span>
-      </label>
-      <span>accurate, at most</span>
-      <label className="inline-flex items-center gap-1">
-        <span aria-hidden>$</span>
-        <span className="sr-only">Cost per correct answer target, dollars</span>
-        <input
-          inputMode="decimal"
-          value={target.costText}
-          onChange={(e) => target.update({ cost: e.target.value.replace(/[^\d.]/g, "") })}
-          placeholder="any"
-          className={cn(input, "w-[7ch] min-w-14")}
-        />
-      </label>
-      <span>per correct answer</span>
+      <span>Target:</span>
+      {axes.map((k, i) => {
+        const m = metric(k)
+        const text = drafts[k] ?? toText(k, target.value[k])
+        return (
+          <span key={k} className="inline-flex items-center gap-1.5">
+            {i ? <span>and</span> : null}
+            <span>
+              {metricLabel(k, bench).toLowerCase()} {m.better === "higher" ? "at least" : "at most"}
+            </span>
+            <label className="inline-flex items-center gap-1">
+              {m.unit === "usd" ? <span aria-hidden>$</span> : null}
+              <span className="sr-only">{metricLabel(k, bench)} target</span>
+              <input
+                inputMode="decimal"
+                value={text}
+                onChange={(e) => {
+                  const t = e.target.value.replace(/[^\d.]/g, "")
+                  setDrafts((d) => ({ ...d, [k]: t }))
+                  target.set(k, fromText(k, t))
+                }}
+                placeholder="any"
+                autoFocus={!set && i === 0}
+                className={cn(input, m.unit === "usd" ? "w-[7ch] min-w-14" : "w-[5.5ch] min-w-12")}
+              />
+              {m.unit === "pct" ? <span>%</span> : m.unit === "sec" ? <span>s</span> : null}
+            </label>
+          </span>
+        )
+      })}
       <button
         type="button"
         onClick={() => {
-          target.update({ acc: "", cost: "" })
+          target.clear(axes)
+          setDrafts({})
           setOpen(false)
         }}
         className={cn("ml-1.5", link)}
@@ -415,11 +507,470 @@ function TargetSentence({ target }: { target: ReturnType<typeof useTarget> }) {
   )
 }
 
+/* ── Chart explorer: choose what to plot ─────────────────────────────────── */
+
+export type ExplorerView = {
+  x: MetricKey
+  y: MetricKey
+  mode: "map" | "bars"
+  /** "model:gpt-6-luna": the group shown in the accent colour */
+  hl: string | null
+  /** Filters, each "group:value" */
+  only: string[]
+  /** Chosen runs (batch ids): when any are chosen, only those are plotted */
+  pick: string[]
+  since: "all" | "7" | "30"
+  /** One dot per configuration (its latest run) or every run */
+  dots: "setup" | "all"
+}
+
+export const DEFAULT_VIEW: ExplorerView = {
+  x: "cost_per_correct_usd",
+  y: "accuracy",
+  mode: "map",
+  hl: null,
+  only: [],
+  pick: [],
+  since: "all",
+  dots: "all",
+}
+
+const splitPick = (s: string) => {
+  const i = s.indexOf(":")
+  return { g: s.slice(0, i) as GroupKey, v: s.slice(i + 1) }
+}
+const inGroup = (r: LabRunPoint, pick: string) => {
+  const { g, v } = splitPick(pick)
+  return groupValues(r, g).includes(v)
+}
+
+/** The runs a view shows: filtered, and one per setup when asked. */
+export function viewRuns(runs: LabRunPoint[], view: ExplorerView): LabRunPoint[] {
+  const cutoff = view.since === "all" ? null : Date.now() - Number(view.since) * 86400000
+  // Chosen runs are shown exactly as chosen, whatever the filters say
+  if (view.pick.length) return runs.filter((r) => view.pick.includes(r.batch_id))
+  const kept = runs.filter((r) => view.only.every((o) => inGroup(r, o)) && (cutoff == null || Date.parse(r.created_at) >= cutoff))
+  return view.dots === "setup" ? latestPerSetup(kept) : kept
+}
+
+/** The ExplorerView kept in the URL (Lab): x, y, chart, hl, only, since, dots. */
+export function viewFromParams(params: { get(key: string): string | null }, base: ExplorerView = DEFAULT_VIEW): ExplorerView {
+  const x = params.get("x"), y = params.get("y")
+  return {
+    x: isMetricKey(x) ? x : base.x,
+    y: isMetricKey(y) ? y : base.y,
+    mode: params.get("chart") === "bars" ? "bars" : base.mode,
+    hl: params.get("hl") || base.hl,
+    only: params.get("only") ? params.get("only")!.split("|").filter(Boolean) : base.only,
+    pick: params.get("runs") ? params.get("runs")!.split(",").filter(Boolean) : base.pick,
+    since: (["7", "30"].includes(params.get("since") ?? "") ? params.get("since") : base.since) as ExplorerView["since"],
+    dots: params.get("dots") === "setup" ? "setup" : params.get("dots") === "all" ? "all" : base.dots,
+  }
+}
+export function viewToParams(v: ExplorerView, base: ExplorerView = DEFAULT_VIEW): Record<string, string | null> {
+  return {
+    x: v.x === base.x ? null : v.x,
+    y: v.y === base.y ? null : v.y,
+    chart: v.mode === "bars" ? "bars" : null,
+    hl: v.hl,
+    only: v.only.length ? v.only.join("|") : null,
+    runs: v.pick.length ? v.pick.join(",") : null,
+    since: v.since === "all" ? null : v.since,
+    dots: v.dots === base.dots ? null : v.dots,
+  }
+}
+
+type Choice = { value: string; label: string; group?: string; tip?: string }
+/** Base UI's select needs a value for "none"; this stands in for null. */
+const NONE = "__none"
+
+/** A themed dropdown for the chart controls: a pill like the Chart/Ranked toggle, and a floating
+ * menu in the app's card style (the browser's own menu ignores the theme). */
+function ChartSelect({ value, choices, onChange, label, quiet = false }: {
+  value: string
+  choices: Choice[]
+  onChange: (v: string) => void
+  label: string
+  /** Muted text while showing the "none" choice (nothing, any model…) */
+  quiet?: boolean
+}) {
+  const current = choices.find((c) => c.value === value) ?? choices[0]
+  const groups = [...new Set(choices.map((c) => c.group ?? ""))]
+  return (
+    <Select value={current.value} onValueChange={(v) => v != null && onChange(String(v))}>
+      <SelectTrigger
+        aria-label={label}
+        title={current.tip}
+        className={cn(
+          "h-7 max-w-[17rem] cursor-pointer gap-1 rounded-full border-0 bg-muted py-0 pr-2 pl-3 text-[12px] font-medium shadow-none hover:bg-muted/70 dark:bg-muted dark:hover:bg-muted/70 [&_svg]:size-3.5",
+          quiet && current.value === NONE ? "text-muted-foreground" : "text-mm-dark",
+          focusRing,
+        )}
+      >
+        <span className="truncate">{current.label}</span>
+      </SelectTrigger>
+      <SelectContent
+        alignItemWithTrigger={false}
+        align="start"
+        sideOffset={6}
+        className="max-h-[min(24rem,var(--available-height))] w-auto min-w-[12rem] rounded-[12px] bg-card p-1 [scrollbar-width:thin] [scrollbar-color:var(--border)_transparent] shadow-[0_2px_8px_rgba(0,23,53,0.06),0_16px_40px_-16px_rgba(0,23,53,0.25)] ring-1 ring-border"
+      >
+        {groups.map((g) => (
+          <SelectGroup key={g || "_"} className="p-0">
+            {g ? <SelectLabel className="px-2.5 pt-2 pb-1 text-[11px] font-medium text-muted-foreground">{g}</SelectLabel> : null}
+            {choices
+              .filter((c) => (c.group ?? "") === g)
+              .map((c) => (
+                <SelectItem
+                  key={c.value}
+                  value={c.value}
+                  title={c.tip}
+                  className="cursor-pointer rounded-[8px] py-1.5 pr-8 pl-2.5 text-[13px] text-mm-dark focus:bg-muted focus:text-mm-dark data-selected:font-medium data-selected:text-[#0265ff] dark:data-selected:text-[#5b9bff] [&_svg]:text-[#0265ff] dark:[&_svg]:text-[#5b9bff]"
+                >
+                  {c.label}
+                </SelectItem>
+              ))}
+          </SelectGroup>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
+function MetricSelect({ value, onChange, label, bench }: { value: MetricKey; onChange: (k: MetricKey) => void; label: string; bench: string }) {
+  const choices = METRICS.map((m) => ({ value: m.key, label: metricLabel(m.key, bench), group: m.group, tip: m.tip }))
+  return <ChartSelect value={value} choices={choices} onChange={(v) => onChange(v as MetricKey)} label={label} />
+}
+
+function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="inline-flex gap-0.5 rounded-full bg-muted p-0.5">
+      {options.map(([v, text]) => (
+        <button
+          key={v}
+          type="button"
+          role="radio"
+          aria-checked={v === value}
+          onClick={() => v !== value && onChange(v)}
+          className={cn(
+            "cursor-pointer whitespace-nowrap rounded-full px-2.5 py-1 text-[12px] font-medium transition-colors",
+            focusRing,
+            v === value ? "bg-card text-mm-dark shadow-[0_1px_2px_rgba(0,23,53,0.08)]" : "text-muted-foreground hover:text-mm-dark",
+          )}
+        >
+          {text}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * Pick any two metrics (or one, ranked as bars), highlight a group, narrow to some runs. Used by the
+ * Lab (with its before/after pair and target) and the Overview.
+ */
+export function ChartExplorer({
+  runs,
+  bench,
+  view,
+  onView,
+  dotsToggle = false,
+  target,
+  pair,
+}: {
+  runs: LabRunPoint[]
+  bench: string
+  view: ExplorerView
+  onView: (patch: Partial<ExplorerView>) => void
+  /** Offer one-dot-per-setup vs every run */
+  dotsToggle?: boolean
+  target?: ReturnType<typeof useTarget>
+  /** The Lab's before/after pair and what a click on a point does */
+  pair?: { a: string | null; b: string | null; onPick: (id: string, asBefore: boolean) => void }
+}) {
+  const [filtersOpen, setFiltersOpen] = useState(view.only.length > 0 || view.since !== "all")
+  const shown = useMemo(() => viewRuns(runs, view), [runs, view])
+  const filterGroups = GROUPS.filter((g) => g.key !== "kind")
+  const hlOptions = GROUPS.map((g) => ({ g, values: groupOptions(runs, g.key) })).filter((o) => o.values.length > 1)
+  const nFilters = view.only.length + (view.since !== "all" ? 1 : 0)
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2 text-[12px] text-muted-foreground">
+        {view.mode === "map" ? (
+          <>
+            <MetricSelect label="Up the side" value={view.y} onChange={(y) => onView({ y })} bench={bench} />
+            <span>by</span>
+            <MetricSelect label="Along the bottom" value={view.x} onChange={(x) => onView({ x })} bench={bench} />
+            <button
+              type="button"
+              onClick={() => onView({ x: view.y, y: view.x })}
+              className={cn("grid size-7 cursor-pointer place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-mm-dark", focusRing)}
+              title="Swap the axes"
+              aria-label="Swap the axes"
+            >
+              <ArrowsLeftRight className="size-3.5" weight="bold" aria-hidden />
+            </button>
+          </>
+        ) : (
+          <>
+            <span>Ranked by</span>
+            <MetricSelect label="Rank by" value={view.y} onChange={(y) => onView({ y })} bench={bench} />
+          </>
+        )}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-[12px] text-muted-foreground">
+        <Segmented label="Chart type" value={view.mode} onChange={(mode) => onView({ mode })} options={[["map", "Chart"], ["bars", "Ranked"]]} />
+        {dotsToggle ? (
+          <Segmented label="Which runs" value={view.dots} onChange={(dots) => onView({ dots })} options={[["setup", "One per setup"], ["all", "Every run"]]} />
+        ) : null}
+        {hlOptions.length ? (
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden>Highlight</span>
+            <ChartSelect
+              label="Highlight"
+              quiet
+              value={view.hl ?? NONE}
+              onChange={(v) => onView({ hl: v === NONE ? null : v })}
+              choices={[
+                { value: NONE, label: "nothing" },
+                ...hlOptions.flatMap(({ g, values }) => values.map((v) => ({ value: `${g.key}:${v}`, label: v, group: g.label }))),
+              ]}
+            />
+          </span>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => setFiltersOpen((o) => !o)}
+          aria-expanded={filtersOpen}
+          className={cn("inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 font-medium text-mm-dark hover:bg-muted", focusRing)}
+        >
+          <FunnelSimple className="size-3.5" weight="bold" aria-hidden />
+          {nFilters ? `Filters · ${nFilters}` : "Filter"}
+        </button>
+        <RunPicker runs={runs} bench={bench} picked={view.pick} onChange={(pick) => onView({ pick })} />
+      </div>
+      {filtersOpen ? (
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-2 text-[12px] text-muted-foreground">
+          <span>Only</span>
+          {filterGroups.map((g) => {
+            const values = groupOptions(runs, g.key)
+            const current = view.only.find((o) => splitPick(o).g === g.key) ?? ""
+            if (values.length < 2 && !current) return null
+            return (
+              <ChartSelect
+                key={g.key}
+                label={g.label}
+                quiet
+                value={current || NONE}
+                onChange={(v) => onView({ only: [...view.only.filter((o) => splitPick(o).g !== g.key), ...(v === NONE ? [] : [v])] })}
+                choices={[
+                  { value: NONE, label: g.key === "model" ? "any model" : g.key === "person" ? "anyone" : "any architecture" },
+                  ...values.map((v) => ({ value: `${g.key}:${v}`, label: v })),
+                ]}
+              />
+            )
+          })}
+          <ChartSelect
+            label="When"
+            value={view.since}
+            onChange={(v) => onView({ since: v as ExplorerView["since"] })}
+            choices={[
+              { value: "all", label: "any time" },
+              { value: "7", label: "last 7 days" },
+              { value: "30", label: "last 30 days" },
+            ]}
+          />
+          {nFilters ? (
+            <button type="button" onClick={() => onView({ only: [], since: "all" })} className={link}>
+              Clear
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="mt-5">
+        {!shown.length ? (
+          <p className="border-t border-border py-8 text-[13px] text-mm-dark">
+            No runs match.{" "}
+            <button type="button" onClick={() => onView({ only: [], since: "all", pick: [] })} className={link}>
+              Clear the filters
+            </button>
+          </p>
+        ) : view.mode === "bars" ? (
+          <RankedBars runs={shown} bench={bench} y={view.y} hl={view.hl} />
+        ) : (
+          <TradeOffMap
+            runs={shown}
+            a={pair?.a ?? null}
+            b={pair?.b ?? null}
+            bench={bench}
+            target={target?.value ?? {}}
+            onPick={pair?.onPick}
+            x={view.x}
+            y={view.y}
+            hl={view.hl}
+          />
+        )}
+      </div>
+      {target && view.mode === "map" && shown.length ? <TargetSentence target={target} keys={[view.y, view.x]} bench={bench} /> : null}
+    </div>
+  )
+}
+
+/** Choose exactly which runs to plot: a searchable checklist, newest first. */
+function RunPicker({ runs, bench, picked, onChange }: { runs: LabRunPoint[]; bench: string; picked: string[]; onChange: (ids: string[]) => void }) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState("")
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false)
+    const onDown = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false)
+    window.addEventListener("keydown", onKey)
+    window.addEventListener("pointerdown", onDown)
+    return () => {
+      window.removeEventListener("keydown", onKey)
+      window.removeEventListener("pointerdown", onDown)
+    }
+  }, [open])
+  const chosen = new Set(picked.filter((id) => runs.some((r) => r.batch_id === id)))
+  const q = query.trim().toLowerCase()
+  const rows = [...runs]
+    .sort((x, y) => y.created_at.localeCompare(x.created_at))
+    .filter((r) => !q || [r.configuration_name, r.ran_by ?? "", r.models.join(" "), r.architecture_name ?? "", r.batch_id].join(" ").toLowerCase().includes(q))
+  const toggle = (id: string) => onChange(chosen.has(id) ? [...chosen].filter((x) => x !== id) : [...chosen, id])
+  return (
+    <div ref={root} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        className={cn(
+          "inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 font-medium hover:bg-muted",
+          chosen.size ? "bg-muted text-[#0265ff] dark:text-[#5b9bff]" : "text-mm-dark",
+          focusRing,
+        )}
+      >
+        <ListChecks className="size-3.5" weight="bold" aria-hidden />
+        {chosen.size ? `${chosen.size} ${chosen.size === 1 ? "run" : "runs"} chosen` : "Choose runs"}
+      </button>
+      {open ? (
+        <div role="dialog" aria-label="Choose runs to plot" className={cn("absolute left-0 z-30 mt-2 w-[min(26rem,calc(100vw-3rem))] p-2", floating)}>
+          <input
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search by name, model or person"
+            className="h-8 w-full rounded-[8px] border border-border bg-card px-2.5 text-[13px] text-mm-dark placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0265ff]/40"
+          />
+          <ul className="mt-2 max-h-[18rem] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:var(--border)_transparent]">
+            {rows.map((r) => (
+              <li key={r.batch_id}>
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1.5 hover:bg-muted">
+                  <input type="checkbox" checked={chosen.has(r.batch_id)} onChange={() => toggle(r.batch_id)} className="size-3.5 cursor-pointer accent-[#0265ff]" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] text-mm-dark">{r.configuration_name}</span>
+                    <span className="block truncate text-[12px] text-muted-foreground">
+                      {day(r.created_at)}
+                      {r.ran_by ? ` · ${r.ran_by}` : ""} · {r.models.join(", ")}
+                    </span>
+                  </span>
+                  <span className="shrink-0 font-data text-[12px] text-mm-dark">{fmt("accuracy", r.accuracy)}</span>
+                </label>
+              </li>
+            ))}
+            {!rows.length ? <li className="px-2 py-3 text-[13px] text-muted-foreground">No runs match &ldquo;{query}&rdquo;.</li> : null}
+          </ul>
+          <div className="mt-2 flex items-center justify-between gap-3 border-t border-border px-1 pt-2 text-[12px]">
+            <span className="text-muted-foreground">
+              {chosen.size ? `Plotting ${chosen.size} of ${runs.length}` : `All ${runs.length} runs on ${task(bench)}`}
+            </span>
+            <span className="inline-flex gap-3">
+              {q && rows.length ? (
+                <button type="button" onClick={() => onChange([...new Set([...chosen, ...rows.map((r) => r.batch_id)])])} className={link}>
+                  Choose these {rows.length}
+                </button>
+              ) : null}
+              {chosen.size ? (
+                <button type="button" onClick={() => onChange([])} className={link}>
+                  Show all runs
+                </button>
+              ) : null}
+            </span>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** One metric, every run ranked best first; the leader (or the highlighted group) in the accent. */
+function RankedBars({ runs, bench, y, hl }: { runs: LabRunPoint[]; bench: string; y: MetricKey; hl: string | null }) {
+  const [all, setAll] = useState(false)
+  const m = metric(y)
+  const withValue = runs.filter((r) => value(r, y) != null)
+  const missing = runs.length - withValue.length
+  const sorted = [...withValue].sort((p, q) => {
+    const d = value(q, y)! - value(p, y)!
+    return m.better === "lower" ? -d : d
+  })
+  const LIMIT = 12
+  const rows = all ? sorted : sorted.slice(0, LIMIT)
+  const vals = sorted.map((r) => value(r, y)!)
+  const lo = isPct(y) ? 0 : m.unit === "date" ? Math.min(...vals) - 86400000 : Math.min(0, ...vals)
+  const hi = isPct(y) ? 1 : Math.max(...vals)
+  const len = (v: number) => (hi === lo ? 1 : Math.max(0.015, (v - lo) / (hi - lo)))
+  const lead = m.better ? sorted[0]?.batch_id : null
+  return (
+    <div>
+      <h3 className="sr-only">
+        Runs ranked by {metricLabel(y, bench).toLowerCase()}
+      </h3>
+      <ol className="grid gap-y-1.5">
+        {rows.map((r) => {
+          const v = value(r, y)!
+          const accent = hl ? inGroup(r, hl) : r.batch_id === lead
+          return (
+            <li key={r.batch_id}>
+              <Link
+                href={`/runs/e2e/${r.batch_id}`}
+                className={cn("grid cursor-pointer grid-cols-[minmax(0,11rem)_1fr_auto] items-center gap-x-3 rounded-[6px] py-0.5 hover:bg-muted/60 sm:grid-cols-[minmax(0,14rem)_1fr_auto]", focusRing)}
+                title={`${r.configuration_name} · ${archLabel(r)} · ${r.models.join(", ")} · ${when(r.created_at)}${r.ran_by ? ` · ran by ${r.ran_by}` : ""}`}
+              >
+                <span className="truncate text-[13px] text-mm-dark">
+                  {r.configuration_name}
+                  <span className="text-muted-foreground"> · {day(r.created_at)}</span>
+                </span>
+                <span className="h-2.5 rounded-full bg-muted/60" aria-hidden>
+                  <span
+                    className={cn("block h-full rounded-full", accent ? "bg-mm-charge" : "bg-muted-foreground/45", !r.complete && "opacity-50")}
+                    style={{ width: `${len(v) * 100}%` }}
+                  />
+                </span>
+                <span className="w-[5.5rem] text-right font-data text-[12px] text-mm-dark">{fmt(y, v)}</span>
+              </Link>
+            </li>
+          )
+        })}
+      </ol>
+      <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
+        {sorted.length > LIMIT ? (
+          <button type="button" onClick={() => setAll((x) => !x)} className={link}>
+            {all ? "Show fewer" : `Show all ${sorted.length}`}
+          </button>
+        ) : null}
+        {m.better ? <span>{m.better === "higher" ? "Highest" : "Lowest"} first</span> : null}
+        {missing ? <span title={m.tip}>{missing} {missing === 1 ? "run has" : "runs have"} no value</span> : null}
+      </p>
+    </div>
+  )
+}
+
 /* ── Trade-off map ──────────────────────────────────────────────────────── */
 
-const fmtCost = (v: number) => `$${Number(v.toPrecision(2))}`
-
-function costTicks(lo: number, hi: number, log: boolean) {
+function niceTicks(lo: number, hi: number, log: boolean) {
   if (log) {
     const out: number[] = []
     for (let k = Math.floor(Math.log10(lo)); k <= Math.ceil(Math.log10(hi)); k++) {
@@ -434,11 +985,44 @@ function costTicks(lo: number, hi: number, log: boolean) {
     return ones.length <= 7 ? ones : out.filter((v) => lead(v) === 1)
   }
   const raw = (hi - lo) / 4
+  if (!(raw > 0)) return [lo]
   const mag = 10 ** Math.floor(Math.log10(raw))
   const step = [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw
   const out: number[] = []
   for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-12; v += step) out.push(Number(v.toPrecision(6)))
   return out
+}
+
+/** One axis: its range, whether it is logarithmic, and its ticks. Rates span 0–100% in steps;
+ * money, time and counts go logarithmic when they spread over 8× or more. */
+function axisScale(key: MetricKey, vals: number[]) {
+  if (isPct(key)) {
+    let hi = Math.min(1, Math.ceil((Math.max(...vals) + 0.04) * 10) / 10)
+    let lo = Math.max(0, Math.floor((Math.min(...vals) - 0.04) * 10) / 10)
+    if (hi - lo < 0.2) {
+      lo = Math.max(0, hi - 0.2)
+      hi = Math.min(1, lo + 0.2)
+    }
+    const span = hi - lo
+    const step = span <= 0.25 ? 0.05 : span <= 0.5 ? 0.1 : 0.2
+    const ticks: number[] = []
+    for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) ticks.push(Number(v.toFixed(4)))
+    return { log: false, lo, hi, ticks }
+  }
+  const min = Math.min(...vals), max = Math.max(...vals)
+  if (metric(key).unit === "date") {
+    const pad = Math.max((max - min) * 0.06, 86400000)
+    const lo = min - pad, hi = max + pad
+    const ticks = Array.from({ length: 5 }, (_, i) => lo + ((hi - lo) * (i + 0.5)) / 5)
+    return { log: false, lo, hi, ticks }
+  }
+  const log = canLog(key) && min > 0 && max / min >= 8
+  const [lo, hi] = log
+    ? [min / 1.6, max * 1.6]
+    : min === max
+      ? [min === 0 ? 0 : min * 0.5, min === 0 ? 1 : max * 1.5]
+      : [Math.max(0, min - (max - min) * 0.15), max + (max - min) * 0.15]
+  return { log, lo, hi, ticks: niceTicks(lo, hi, log) }
 }
 
 export function TradeOffMap({
@@ -450,18 +1034,27 @@ export function TradeOffMap({
   onPick,
   words = { a: "Before", b: "After" },
   arrow = true,
+  x: xKey = "cost_per_correct_usd",
+  y: yKey = "accuracy",
+  hl = null,
 }: {
   runs: LabRunPoint[]
   a: string | null
   b: string | null
   bench: string
   target: Target
-  onPick: (id: string, asBefore: boolean) => void
+  /** What a click on a point offers; without it a click opens the run */
+  onPick?: (id: string, asBefore: boolean) => void
   /** What the two marked points are called beside them */
   words?: { a: string; b: string }
   /** Draw the change from a to b */
   arrow?: boolean
+  x?: MetricKey
+  y?: MetricKey
+  /** "group:value" drawn in the accent */
+  hl?: string | null
 }) {
+  const router = useRouter()
   const box = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   const [hover, setHover] = useState<string | null>(null)
@@ -488,66 +1081,71 @@ export function TradeOffMap({
     return () => ro.disconnect()
   }, [])
 
-  const placed = runs.filter((r) => r.accuracy != null && r.cost_per_correct_usd != null && r.cost_per_correct_usd > 0)
+  const xLabel = metricLabel(xKey, bench), yLabel = metricLabel(yKey, bench)
+  const xv = (r: LabRunPoint) => value(r, xKey)!
+  const yv = (r: LabRunPoint) => value(r, yKey)!
+  // A logarithmic axis can't place zero; such runs are left out (and counted) like runs with no value
+  const placed = runs.filter((r) => {
+    const px = value(r, xKey), py = value(r, yKey)
+    if (px == null || py == null) return false
+    return !(xKey === "cost_per_correct_usd" && px <= 0)
+  })
   const off = runs.length - placed.length
   const height = width && width < 520 ? 240 : 300
-  const m = { l: 44, r: 14, t: 26, b: 40 }
+  const m = { l: 48, r: 14, t: 26, b: 40 }
 
   const scale = useMemo(() => {
-    const costs = placed.map((r) => r.cost_per_correct_usd!)
-    if (target.cost) costs.push(target.cost)
-    const accs = placed.map((r) => r.accuracy!)
-    if (target.acc != null) accs.push(target.acc)
-    const cMin = Math.min(...costs), cMax = Math.max(...costs)
-    const log = cMax / cMin >= 8
-    const [x0, x1] = log ? [cMin / 1.6, cMax * 1.6] : cMin === cMax ? [cMin * 0.5, cMax * 1.5] : [Math.max(0, cMin - (cMax - cMin) * 0.15), cMax + (cMax - cMin) * 0.15]
-    let y1 = Math.min(1, Math.ceil((Math.max(...accs) + 0.04) * 10) / 10)
-    let y0 = Math.max(0, Math.floor((Math.min(...accs) - 0.04) * 10) / 10)
-    if (y1 - y0 < 0.2) {
-      y0 = Math.max(0, y1 - 0.2)
-      y1 = Math.min(1, y0 + 0.2)
-    }
-    const span = y1 - y0
-    const yStep = span <= 0.25 ? 0.05 : span <= 0.5 ? 0.1 : 0.2
-    const yTicks: number[] = []
-    for (let v = Math.ceil(y0 / yStep - 1e-9) * yStep; v <= y1 + 1e-9; v += yStep) yTicks.push(Number(v.toFixed(4)))
-    // Room for about one cost label per 64px
-    const all = costTicks(x0, x1, log)
+    const xs = placed.map(xv), ys = placed.map(yv)
+    const xs_ = axisScale(xKey, xs)
+    const ys_ = axisScale(yKey, ys)
+    // Room for about one x label per 64px, and a few y labels
     const room = Math.max(2, Math.floor((Math.max(width, 280) - 66) / 64))
-    const every = Math.ceil(all.length / room)
-    const xTicks = all.filter((_, i) => i % every === 0)
-    return { log, x0, x1, y0, y1, xTicks, yTicks }
-  }, [placed, target.acc, target.cost, width])
+    const every = Math.ceil(xs_.ticks.length / room)
+    const yEvery = Math.ceil(ys_.ticks.length / 6)
+    return { x: { ...xs_, ticks: xs_.ticks.filter((_, i) => i % every === 0) }, y: { ...ys_, ticks: ys_.ticks.filter((_, i) => i % yEvery === 0) } }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placed, xKey, yKey, target[xKey], target[yKey], width])
 
   const W = Math.max(width, 280)
-  const sx = (v: number) =>
-    m.l + (scale.log ? (Math.log(v) - Math.log(scale.x0)) / (Math.log(scale.x1) - Math.log(scale.x0)) : (v - scale.x0) / (scale.x1 - scale.x0)) * (W - m.l - m.r)
-  const sy = (v: number) => m.t + (1 - (v - scale.y0) / (scale.y1 - scale.y0)) * (height - m.t - m.b)
-  const pos = (r: LabRunPoint) => ({ x: sx(r.cost_per_correct_usd!), y: sy(r.accuracy!) })
+  const along = (ax: { log: boolean; lo: number; hi: number }, v: number) =>
+    ax.log ? (Math.log(v) - Math.log(ax.lo)) / (Math.log(ax.hi) - Math.log(ax.lo)) : (v - ax.lo) / (ax.hi - ax.lo || 1)
+  const sx = (v: number) => m.l + along(scale.x, v) * (W - m.l - m.r)
+  const sy = (v: number) => m.t + (1 - along(scale.y, v)) * (height - m.t - m.b)
+  const pos = (r: LabRunPoint) => ({ x: sx(xv(r)), y: sy(yv(r)) })
 
   // The finding, for screen readers: who meets the target, or who leads
-  const meets = placed.filter((r) => (target.acc == null || r.accuracy! >= target.acc) && (target.cost == null || r.cost_per_correct_usd! <= target.cost))
-  const hasTarget = target.acc != null || target.cost != null
-  const cheapest = [...meets].sort((x, y) => x.cost_per_correct_usd! - y.cost_per_correct_usd!)[0]
+  const xm = metric(xKey), ym = metric(yKey)
+  const beats = (v: number, key: MetricKey) => {
+    const t = target[key]
+    if (t == null || !metric(key).better) return true
+    return metric(key).better === "higher" ? v >= t : v <= t
+  }
+  const meets = placed.filter((r) => beats(xv(r), xKey) && beats(yv(r), yKey))
+  const hasTarget = (target[xKey] != null && !!xm.better) || (target[yKey] != null && !!ym.better)
+  const better = (key: MetricKey) => (p: LabRunPoint, q: LabRunPoint) => {
+    const d = value(q, key)! - value(p, key)!
+    return metric(key).better === "lower" ? -d : d
+  }
   // A few-question test run can score 100% by luck; it never leads
   const sized = placed.filter((r) => r.questions >= MIN_N)
-  const top = [...(sized.length ? sized : placed)].sort((x, y) => y.accuracy! - x.accuracy! || x.cost_per_correct_usd! - y.cost_per_correct_usd!)[0]
+  const top = ym.better ? [...(sized.length ? sized : placed)].sort((p, q) => better(yKey)(p, q) || (xm.better ? better(xKey)(p, q) : 0))[0] : undefined
   const finding = hasTarget
     ? meets.length
-      ? `${meets.length} of ${placed.length} ${placed.length === 1 ? "run meets" : "runs meet"} your target; the cheapest is ${cheapest.configuration_name}.`
+      ? `${meets.length} of ${placed.length} ${placed.length === 1 ? "run meets" : "runs meet"} your target.`
       : "No run meets your target yet."
     : top
-      ? `Most accurate: ${top.configuration_name}, ${pct(top.accuracy, 1)} at ${usd(top.cost_per_correct_usd)} per correct answer.`
+      ? `${ym.better === "higher" ? "Highest" : "Lowest"} ${yLabel.toLowerCase()}: ${top.configuration_name}, ${fmt(yKey, yv(top))}.`
       : ""
 
   const before = placed.find((r) => r.batch_id === a)
   const after = placed.find((r) => r.batch_id === b)
   const hovered = placed.find((r) => r.batch_id === hover)
   const menuRun = placed.find((r) => r.batch_id === menu)
-  // Draw the chosen pair last so they sit on top
-  const order = [...placed].sort((x, y) => rank(x) - rank(y))
+  const lit = (r: LabRunPoint) => !!hl && inGroup(r, hl)
+  // Draw the chosen pair (and the highlighted group) last so they sit on top
+  const order = [...placed].sort((p, q) => rank(p) - rank(q))
   function rank(r: LabRunPoint) {
-    return r.batch_id === b ? 2 : r.batch_id === a ? 1 : 0
+    return r.batch_id === b ? 3 : r.batch_id === a ? 2 : lit(r) ? 1 : 0
   }
 
   // A chosen point's label sits beside it, on whichever side has room; with no room for the name, just "Before"/"After"
@@ -571,45 +1169,147 @@ export function TradeOffMap({
   const labelSide = (r: LabRunPoint, x: number) =>
     apart ? outer(r) : x + 12 + pairLabel(r, x).length * 6.6 <= W ? "right" : "left"
 
-  // Target region: cheaper than the cost target (left) and above the accuracy target
-  const tx = target.cost ? Math.min(Math.max(sx(target.cost), m.l), W - m.r) : W - m.r
-  const ty = target.acc != null ? Math.min(Math.max(sy(target.acc), m.t), height - m.b) : height - m.b
+  // Target region: the better side of each axis that has a target
+  const clampX = (v: number) => Math.min(Math.max(v, m.l), W - m.r)
+  const clampY = (v: number) => Math.min(Math.max(v, m.t), height - m.b)
+  const tX = target[xKey] != null && xm.better ? clampX(sx(target[xKey]!)) : null
+  const tY = target[yKey] != null && ym.better ? clampY(sy(target[yKey]!)) : null
+  const region = {
+    x0: tX == null || xm.better === "higher" ? (tX ?? m.l) : m.l,
+    x1: tX == null ? W - m.r : xm.better === "higher" ? W - m.r : tX,
+    y0: tY == null || ym.better === "higher" ? m.t : tY,
+    y1: tY == null ? height - m.b : ym.better === "higher" ? tY : height - m.b,
+  }
+  const open = (id: string) => (onPick ? setMenu((cur) => (cur === id ? null : id)) : router.push(`/runs/e2e/${id}`))
+
+  // Reading at a glance: which corner is good, and the runs nothing beats on both axes
+  const corner = xm.better && ym.better
+    ? { x: xm.better === "lower" ? m.l : W - m.r, y: ym.better === "higher" ? m.t : height - m.b, left: xm.better === "lower", top: ym.better === "higher" }
+    : null
+  const frontier = useMemo(() => {
+    if (!xm.better || !ym.better) return [] as LabRunPoint[]
+    const sign = (key: MetricKey) => (metric(key).better === "lower" ? -1 : 1)
+    const pts = placed.filter((r) => r.complete).map((r) => ({ r, gx: sign(xKey) * xv(r), gy: sign(yKey) * yv(r) }))
+    // Best x first; keep each run that beats every run before it on y
+    pts.sort((p, q) => q.gx - p.gx || q.gy - p.gy)
+    const out: LabRunPoint[] = []
+    let bestY = -Infinity
+    for (const p of pts) {
+      if (p.gy > bestY) {
+        out.push(p.r)
+        bestY = p.gy
+      }
+    }
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placed, xKey, yKey])
+  const onFrontier = new Set(frontier.map((r) => r.batch_id))
+  // Names beside the best runs, as many as fit without overlapping each other or the chosen pair
+  const named = useMemo(() => {
+    type Box = { x0: number; x1: number; y0: number; y1: number }
+    const hit = (p: Box, q: Box) => p.x0 < q.x1 && p.x1 > q.x0 && p.y0 < q.y1 && p.y1 > q.y0
+    // Every dot is an obstacle, so a name never sits on another run
+    const dots: (Box & { id: string })[] = placed.map((r) => {
+      const { x, y } = pos(r)
+      return { id: r.batch_id, x0: x - 7, x1: x + 7, y0: y - 7, y1: y + 7 }
+    })
+    const taken: Box[] = []
+    const out: { r: LabRunPoint; x: number; y: number; anchor: "start" | "middle" | "end"; text: string }[] = []
+    // A few runs (chosen ones, say) all get names; a crowd only its best trade-offs
+    const candidates = placed.length <= 8 ? [...frontier, ...placed.filter((r) => !frontier.includes(r))] : frontier
+    for (const r of candidates) {
+      if (r.batch_id === a || r.batch_id === b || out.length >= 8) continue
+      const { x, y } = pos(r)
+      const text = short(r.configuration_name)
+      const w = text.length * 6.6
+      // Right, then left, then above, then below; the first spot that is inside the plot and clear wins
+      const spots: { box: Box; x: number; y: number; anchor: "start" | "middle" | "end" }[] = [
+        { box: { x0: x + 9, x1: x + 11 + w, y0: y - 8, y1: y + 8 }, x: x + 10, y: y + 4, anchor: "start" },
+        { box: { x0: x - 11 - w, x1: x - 9, y0: y - 8, y1: y + 8 }, x: x - 10, y: y + 4, anchor: "end" },
+        { box: { x0: x - w / 2 - 2, x1: x + w / 2 + 2, y0: y - 26, y1: y - 10 }, x, y: y - 14, anchor: "middle" },
+        { box: { x0: x - w / 2 - 2, x1: x + w / 2 + 2, y0: y + 10, y1: y + 26 }, x, y: y + 22, anchor: "middle" },
+      ]
+      const spot = spots.find(
+        ({ box }) =>
+          box.x0 >= m.l && box.x1 <= W - m.r && box.y0 >= m.t - 6 && box.y1 <= height - m.b &&
+          !taken.some((t) => hit(box, t)) &&
+          !dots.some((d) => d.id !== r.batch_id && hit(box, d)),
+      )
+      if (!spot) continue
+      taken.push(spot.box)
+      out.push({ r, x: spot.x, y: spot.y, anchor: spot.anchor, text })
+    }
+    return out
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frontier, placed, a, b, W, height, scale])
 
   return (
     <div>
-      <h3 className="sr-only">Every run on {task(bench)}</h3>
+      <h3 className="sr-only">
+        Every run on {task(bench)}: {yLabel} by {xLabel}
+      </h3>
       {finding ? <p className="sr-only">{finding}</p> : null}
 
-      <div ref={box} className="relative w-full" style={{ height }} title="Click a run to compare it with another">
+      <div ref={box} className="relative w-full" style={{ height }} title={onPick ? "Click a run to compare it with another" : "Click a run to open it"}>
         {width ? (
-          <svg width={W} height={height} role="group" aria-label="Every run by cost per correct answer and accuracy" className="block overflow-visible">
-            {hasTarget ? (
-              <g>
-                <rect x={m.l} y={m.t} width={Math.max(0, tx - m.l)} height={Math.max(0, ty - m.t)} className={blueFill} opacity={0.06} />
-                <text x={m.l + 8} y={m.t + 14} className="fill-muted-foreground" style={{ fontSize: 12 }}>
-                  Your target
+          <svg width={W} height={height} role="group" aria-label={`Every run by ${xLabel.toLowerCase()} and ${yLabel.toLowerCase()}`} className="block overflow-visible">
+            {corner && !hasTarget ? (
+              <g aria-hidden>
+                <defs>
+                  <radialGradient id={`better-${xKey}-${yKey}`} cx={corner.left ? "0%" : "100%"} cy={corner.top ? "0%" : "100%"} r="70%">
+                    <stop offset="0%" className="[stop-color:#0265ff] dark:[stop-color:#5b9bff]" stopOpacity={0.16} />
+                    <stop offset="100%" className="[stop-color:#0265ff] dark:[stop-color:#5b9bff]" stopOpacity={0} />
+                  </radialGradient>
+                </defs>
+                <rect x={m.l} y={m.t} width={W - m.l - m.r} height={height - m.t - m.b} fill={`url(#better-${xKey}-${yKey})`} />
+                <text
+                  x={corner.left ? m.l + 10 : W - m.r - 10}
+                  y={corner.top ? m.t + 16 : height - m.b - 10}
+                  textAnchor={corner.left ? "start" : "end"}
+                  className={cn("font-medium", blueFill)}
+                  style={{ fontSize: 12 }}
+                >
+                  Better
                 </text>
               </g>
             ) : null}
-            {scale.yTicks.map((v) => (
+            {hasTarget ? (
+              <g>
+                <rect x={region.x0} y={region.y0} width={Math.max(0, region.x1 - region.x0)} height={Math.max(0, region.y1 - region.y0)} className={blueFill} opacity={0.06} />
+              </g>
+            ) : null}
+            {scale.y.ticks.map((v) => (
               <g key={`y${v}`}>
                 <line x1={m.l} x2={W - m.r} y1={sy(v)} y2={sy(v)} className="stroke-border" />
                 <text x={m.l - 8} y={sy(v) + 4} textAnchor="end" className="fill-muted-foreground font-data" style={{ fontSize: 12 }}>
-                  {Math.round(v * 100)}%
+                  {tick(yKey, v)}
                 </text>
               </g>
             ))}
-            {scale.xTicks.filter((v) => sx(v) - m.l >= 26).map((v) => (
+            {scale.x.ticks.filter((v) => sx(v) - m.l >= 26).map((v) => (
               <text key={`x${v}`} x={sx(v)} y={height - m.b + 17} textAnchor="middle" className="fill-muted-foreground font-data" style={{ fontSize: 12 }}>
-                {fmtCost(v)}
+                {tick(xKey, v)}
               </text>
             ))}
             <text x={W - m.r} y={height - 1} textAnchor="end" className="fill-muted-foreground" style={{ fontSize: 12 }}>
-              Cost per correct answer
+              {xLabel}
+              {scale.x.log ? " (log scale)" : ""}
             </text>
             <text x={0} y={m.t - 14} textAnchor="start" className="fill-muted-foreground" style={{ fontSize: 12 }}>
-              Accuracy
+              {yLabel}
+              {scale.y.log ? " (log scale)" : ""}
             </text>
+
+            {frontier.length > 1 ? (
+              <polyline
+                aria-hidden
+                points={frontier.map((r) => `${pos(r).x},${pos(r).y}`).join(" ")}
+                className={cn("fill-none", blueStroke)}
+                strokeWidth={1.5}
+                strokeOpacity={0.45}
+                strokeLinejoin="round"
+              />
+            ) : null}
 
             {arrow && before && after ? <ChangeArrow from={pos(before)} to={pos(after)} /> : null}
 
@@ -617,11 +1317,12 @@ export function TradeOffMap({
               const { x, y } = pos(r)
               const role = r.batch_id === b ? "after" : r.batch_id === a ? "before" : null
               const multi = isMulti(r)
-              const size = role ? 6 : r.questions < MIN_N ? 3.5 : 4.5
-              const fill =
-                role === "after" ? redFill : role === "before" ? "fill-foreground" : r.complete ? "fill-[#b3c2d6] dark:fill-[#56697d]" : "fill-card"
-              const stroke = role || r.complete ? "stroke-card" : "stroke-[#b3c2d6] dark:stroke-[#56697d]"
-              const label = `${r.configuration_name}, ${archLabel(r)}: ${pct(r.accuracy, 1)} accurate at ${usd(r.cost_per_correct_usd)} per correct answer, ${when(r.created_at)}${r.complete ? "" : ", didn't finish"}${role ? `. Chosen as the ${role} run` : ""}`
+              const size = role ? 6.5 : r.questions < MIN_N ? 4 : onFrontier.has(r.batch_id) ? 6 : 5.5
+              // With a highlight, its group takes the accent and the rest step back; without one, kind sets the colour
+              const tone = hl ? (lit(r) ? { fill: blueFill, stroke: blueStroke } : DOT.dim) : multi ? DOT.multi : DOT.single
+              const fill = role === "after" ? redFill : role === "before" ? "fill-foreground" : r.complete ? tone.fill : "fill-card"
+              const stroke = role || r.complete ? "stroke-card" : tone.stroke
+              const label = `${r.configuration_name}, ${archLabel(r)}: ${yLabel} ${fmt(yKey, yv(r))}, ${xLabel} ${fmt(xKey, xv(r))}, ${when(r.created_at)}${r.complete ? "" : ", didn't finish"}${role ? `. Chosen as the ${role} run` : ""}`
               return (
                 <g
                   key={r.batch_id}
@@ -629,14 +1330,14 @@ export function TradeOffMap({
                   role="button"
                   tabIndex={0}
                   aria-label={label}
-                  aria-pressed={!!role}
+                  aria-pressed={onPick ? !!role : undefined}
                   data-lab-point
                   className="group cursor-pointer outline-none"
-                  onClick={() => setMenu((cur) => (cur === r.batch_id ? null : r.batch_id))}
+                  onClick={() => open(r.batch_id)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault()
-                      setMenu((cur) => (cur === r.batch_id ? null : r.batch_id))
+                      open(r.batch_id)
                     }
                   }}
                   onMouseEnter={() => setHover(r.batch_id)}
@@ -646,11 +1347,13 @@ export function TradeOffMap({
                 >
                   <circle r={14} fill="transparent" />
                   <circle r={size + 5} className={cn("fill-none opacity-0 transition-opacity group-hover:opacity-50 group-focus-visible:opacity-100", blueStroke)} strokeWidth={2} />
-                  {multi ? (
-                    <rect x={-size} y={-size} width={size * 2} height={size * 2} className={cn(fill, stroke)} strokeWidth={1.5} />
-                  ) : (
-                    <circle r={size + 0.6} className={cn(fill, stroke)} strokeWidth={1.5} />
-                  )}
+                  <g className="origin-center [transform-box:fill-box] transition-transform duration-150 ease-out group-hover:scale-125 group-focus-visible:scale-125 motion-reduce:transition-none">
+                    {multi ? (
+                      <rect x={-size} y={-size} width={size * 2} height={size * 2} rx={1.5} className={cn(fill, stroke)} strokeWidth={1.5} />
+                    ) : (
+                      <circle r={size + 0.6} className={cn(fill, stroke)} strokeWidth={1.5} />
+                    )}
+                  </g>
                   {role ? (
                     <text
                       // beside the point, on the side away from the arrow, kept clear of the chart edges
@@ -669,14 +1372,33 @@ export function TradeOffMap({
                 </g>
               )
             })}
+
+            {named.map((n) => (
+              <text
+                key={`name-${n.r.batch_id}`}
+                x={n.x}
+                y={n.y}
+                textAnchor={n.anchor}
+                paintOrder="stroke"
+                strokeWidth={4}
+                strokeLinejoin="round"
+                className="pointer-events-none fill-foreground stroke-card font-medium"
+                style={{ fontSize: 12 }}
+                aria-hidden
+              >
+                {n.text}
+              </text>
+            ))}
           </svg>
         ) : null}
-        {menuRun && width ? (
+        {menuRun && onPick && width ? (
           <PointMenu
             r={menuRun}
             x={pos(menuRun).x}
             y={pos(menuRun).y}
             width={W}
+            keys={[yKey, xKey]}
+            bench={bench}
             role={menuRun.batch_id === b ? "after" : menuRun.batch_id === a ? "before" : null}
             onPick={(asBefore) => {
               onPick(menuRun.batch_id, asBefore)
@@ -684,31 +1406,55 @@ export function TradeOffMap({
             }}
           />
         ) : hovered && width ? (
-          <MapTip r={hovered} x={pos(hovered).x} y={pos(hovered).y} width={W} />
+          <MapTip r={hovered} x={pos(hovered).x} y={pos(hovered).y} width={W} keys={[yKey, xKey]} bench={bench} />
         ) : null}
       </div>
 
       <ul className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-muted-foreground" aria-label="Legend">
+        {hl ? (
+          <li className="inline-flex items-center gap-1.5">
+            <svg width="10" height="10" aria-hidden>
+              <circle cx="5" cy="5" r="4.5" className={blueFill} />
+            </svg>
+            {splitPick(hl).v}
+          </li>
+        ) : null}
         <li className="inline-flex items-center gap-1.5">
           <svg width="10" height="10" aria-hidden>
-            <circle cx="5" cy="5" r="4.5" className="fill-[#b3c2d6] dark:fill-[#56697d]" />
+            <circle cx="5" cy="5" r="4.5" className={hl ? DOT.dim.fill : DOT.single.fill} />
           </svg>
           Single agent
         </li>
         <li className="inline-flex items-center gap-1.5">
           <svg width="10" height="10" aria-hidden>
-            <rect x="1" y="1" width="8" height="8" className="fill-[#b3c2d6] dark:fill-[#56697d]" />
+            <rect x="1" y="1" width="8" height="8" rx="1.5" className={hl ? DOT.dim.fill : DOT.multi.fill} />
           </svg>
           Multi-agent
         </li>
         <li className="inline-flex items-center gap-1.5">
           <svg width="10" height="10" aria-hidden>
-            <circle cx="5" cy="5" r="3.8" className="fill-none stroke-[#b3c2d6] dark:stroke-[#56697d]" strokeWidth="1.5" />
+            <circle cx="5" cy="5" r="3.8" className={cn("fill-none", hl ? DOT.dim.stroke : DOT.single.stroke)} strokeWidth="1.5" />
           </svg>
           Didn&rsquo;t finish
         </li>
+        {hasTarget ? (
+          <li className="inline-flex items-center gap-1.5">
+            <svg width="12" height="10" aria-hidden>
+              <rect x="0.5" y="0.5" width="11" height="9" rx="2" className={blueFill} opacity={0.18} />
+            </svg>
+            Your target
+          </li>
+        ) : null}
+        {frontier.length > 1 ? (
+          <li className="inline-flex items-center gap-1.5" title="Runs that no other run beats on both axes">
+            <svg width="14" height="10" aria-hidden>
+              <line x1="1" y1="5" x2="13" y2="5" className={blueStroke} strokeWidth="1.5" strokeOpacity="0.6" />
+            </svg>
+            Best trade-offs
+          </li>
+        ) : null}
         {off ? (
-          <li title="Runs with no correct answers have no cost per correct answer">
+          <li title={`Not every run has a value for both: ${[xm, ym].filter((mm, i, all) => all.indexOf(mm) === i).map((mm) => mm.tip).join(" ")}`}>
             {off} {off === 1 ? "run" : "runs"} not shown
           </li>
         ) : null}
@@ -737,12 +1483,21 @@ function ChangeArrow({ from, to }: { from: { x: number; y: number }; to: { x: nu
 
 const short = (name: string) => (name.length > 24 ? `${name.slice(0, 23)}…` : name)
 
+/** The two axis values of a run, as "64.7% accuracy · $0.012 cost per correct answer". */
+const figures = (r: LabRunPoint, keys: MetricKey[], bench: string) =>
+  keys
+    .filter((k, i) => keys.indexOf(k) === i)
+    .map((k) => `${fmt(k, value(r, k))} ${metricLabel(k, bench).toLowerCase()}`)
+    .join(" · ")
+
 /** What a run is, and the two ways to use it in a comparison. */
 function PointMenu({
   r,
   x,
   y,
   width,
+  keys,
+  bench,
   role,
   onPick,
 }: {
@@ -750,6 +1505,8 @@ function PointMenu({
   x: number
   y: number
   width: number
+  keys: MetricKey[]
+  bench: string
   role: "before" | "after" | null
   onPick: (asBefore: boolean) => void
 }) {
@@ -767,40 +1524,43 @@ function PointMenu({
       <p className="truncate text-[13px] font-medium text-mm-dark">{r.configuration_name}</p>
       <p className="text-muted-foreground">
         {archLabel(r)} · {when(r.created_at)}
+        {r.ran_by ? ` · ${r.ran_by}` : ""}
         {r.questions < MIN_N ? ` · test run, ${r.questions} ${r.questions === 1 ? "question" : "questions"}` : ""}
         {r.complete ? "" : " · didn’t finish"}
       </p>
-      <p className="mt-1 font-data text-mm-dark">
-        {pct(r.accuracy, 1)} accurate · {usd(r.cost_per_correct_usd)} per correct answer
-      </p>
-      <div className="mt-3 flex gap-2">
+      <p className="mt-1 font-data text-mm-dark">{figures(r, keys, bench)}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" autoFocus onClick={() => onPick(true)} className={choice} aria-pressed={role === "before"}>
           Compare from this
         </button>
         <button type="button" onClick={() => onPick(false)} className={choice} aria-pressed={role === "after"}>
           Compare to this
         </button>
+        <Link href={`/runs/e2e/${r.batch_id}`} className={cn("self-center text-[12px]", link)}>
+          Open
+        </Link>
       </div>
     </div>
   )
 }
 
-function MapTip({ r, x, y, width }: { r: LabRunPoint; x: number; y: number; width: number }) {
+function MapTip({ r, x, y, width, keys, bench }: { r: LabRunPoint; x: number; y: number; width: number; keys: MetricKey[]; bench: string }) {
   const left = Math.min(Math.max(x, 130), width - 130)
   const below = y < 90
   return (
     <div
       role="tooltip"
-      className={cn("pointer-events-none absolute z-10 w-max max-w-[260px] px-3 py-2 text-[12px] leading-snug", floating)}
+      className={cn("pointer-events-none absolute z-10 w-max max-w-[280px] px-3 py-2 text-[12px] leading-snug", floating)}
       style={{ left, top: below ? y + 16 : y - 16, transform: `translate(-50%, ${below ? "0" : "-100%"})` }}
     >
       <p className="truncate text-[13px] font-medium text-mm-dark">{r.configuration_name}</p>
-      <p className="text-muted-foreground">{archLabel(r)}</p>
-      <p className="mt-1 font-data text-mm-dark">
-        {pct(r.accuracy, 1)} · {usd(r.cost_per_correct_usd)} per correct
+      <p className="text-muted-foreground">
+        {archLabel(r)} · {r.models.join(", ")}
       </p>
+      <p className="mt-1 font-data text-mm-dark">{figures(r, keys, bench)}</p>
       <p className="text-muted-foreground">
         {when(r.created_at)}
+        {r.ran_by ? ` · ${r.ran_by}` : ""}
         {r.complete ? "" : " · didn't finish"}
       </p>
     </div>

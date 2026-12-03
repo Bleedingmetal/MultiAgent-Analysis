@@ -20,7 +20,7 @@ import { arch, surface } from "@/views/compare"
 import { ErrorLine, LeadSkeleton, RedTab, TradeOffMap, focusRing, link, task, useLoad } from "@/views/lab"
 
 const fetchSet = (key: string) => getLabSet(key.split(","))
-const NO_TARGET = { acc: null, cost: null }
+const NO_TARGET = {}
 
 /** The ids in ?runs=, in order, without repeats. */
 export function parseRunIds(value: string | null) {

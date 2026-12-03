@@ -24,6 +24,7 @@ import {
   type OverviewTask,
   benchmarkName,
   getHealth,
+  getLabRuns,
   getOverview,
   listBatches,
   planSettle,
@@ -34,6 +35,8 @@ import {
 } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { HowThisWorks, type Row, SidePanel, arch, btnPrimary, btnQuiet, leaderboard, surface } from "@/views/compare"
+import { ChartExplorer, DEFAULT_VIEW, ErrorLine, type ExplorerView, focusRing, useLoad } from "@/views/lab"
+import { isMetricKey } from "@/lib/run-metrics"
 
 type Health = Awaited<ReturnType<typeof getHealth>>
 
@@ -167,7 +170,10 @@ export default function Dashboard() {
         <DiscoverInsights board={board} benches={benches} selectedId={openId} onOpen={setOpenId} archLabel={(a) => arch(a).label} tabLabel={task} />
       ) : null}
 
-      {/* 3 · What changed, and what needs attention */}
+      {/* 3 · Any metric against any other, for every run or setup */}
+      {benches.length ? <RunsChart benches={benches} hidden={hidden} /> : null}
+
+      {/* 4 · What changed, and what needs attention */}
       {overview && overview.recent.length ? (
         <div className={cn("mt-4 grid grid-cols-[minmax(0,1fr)] gap-4", overview.attention.length > 0 && "lg:grid-cols-2")}>
           <section className={cn("min-w-0 px-6 pt-5 pb-4", surface)} aria-labelledby="changed-title">
@@ -587,5 +593,94 @@ function TooClose({
         </div>
       ) : null}
     </li>
+  )
+}
+
+/* ── Runs by any metric ───────────────────────────────────────────────────── */
+
+const VIEW_KEY = "overview-chart"
+const OVERVIEW_VIEW: ExplorerView = { ...DEFAULT_VIEW, dots: "setup" }
+const fetchTaskRuns = (bench: string) => getLabRuns(bench)
+
+/** This viewer's last chart, kept in the browser; anything unreadable falls back to the default. */
+function savedView(): ExplorerView {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(VIEW_KEY) ?? "null") as Partial<ExplorerView> | null
+    if (!raw) return OVERVIEW_VIEW
+    return {
+      ...OVERVIEW_VIEW,
+      ...raw,
+      x: isMetricKey(raw.x) ? raw.x : OVERVIEW_VIEW.x,
+      y: isMetricKey(raw.y) ? raw.y : OVERVIEW_VIEW.y,
+      only: Array.isArray(raw.only) ? raw.only : [],
+    }
+  } catch {
+    return OVERVIEW_VIEW
+  }
+}
+
+/**
+ * Every run (or every setup's latest run) on one task, plotted by any two metrics, or ranked by one.
+ * Configurations hidden from the Overview stay off it.
+ */
+function RunsChart({ benches, hidden }: { benches: string[]; hidden: Set<string> }) {
+  const [bench, setBench] = useState(benches[0])
+  const [view, setView] = useState<ExplorerView>(OVERVIEW_VIEW)
+  useEffect(() => setView(savedView()), [])
+  useEffect(() => {
+    if (!benches.includes(bench)) setBench(benches[0])
+  }, [benches, bench])
+  const runs = useLoad(bench, fetchTaskRuns)
+  const list = useMemo(() => (runs.data?.runs ?? []).filter((r) => !hidden.has(r.configuration_id)), [runs.data, hidden])
+
+  const onView = (patch: Partial<ExplorerView>) =>
+    setView((v) => {
+      const next = { ...v, ...patch }
+      try {
+        window.localStorage.setItem(VIEW_KEY, JSON.stringify(next))
+      } catch {
+        /* storage unavailable: the chart still works for this visit */
+      }
+      return next
+    })
+
+  return (
+    <section className={cn("mt-4 min-w-0 px-6 pt-5 pb-6", surface)} aria-labelledby="runs-chart-title">
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <h3 id="runs-chart-title" className="text-[15px] font-semibold text-mm-dark">
+          Runs by any metric
+        </h3>
+        <div role="tablist" aria-label="Task" className="flex max-w-full gap-0.5 overflow-x-auto rounded-full bg-muted p-0.5 [scrollbar-width:none]">
+          {benches.map((id) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={id === bench}
+              title={benchmarkName(id)}
+              onClick={() => setBench(id)}
+              className={cn(
+                "shrink-0 cursor-pointer whitespace-nowrap rounded-full px-3 py-1.5 text-[12px] font-medium transition-colors",
+                focusRing,
+                id === bench ? "bg-card text-mm-dark shadow-[0_1px_2px_rgba(0,23,53,0.08)]" : "text-muted-foreground hover:text-mm-dark",
+              )}
+            >
+              {task(id)}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="mt-4">
+        {runs.loading ? (
+          <div aria-hidden className="h-[300px] animate-pulse rounded-[4px] bg-muted/60" />
+        ) : runs.error ? (
+          <ErrorLine what="The runs" message={runs.error} onRetry={runs.retry} />
+        ) : !list.length ? (
+          <p className="border-t border-border py-8 text-[13px] text-mm-dark">No runs on {task(bench)} yet.</p>
+        ) : (
+          <ChartExplorer runs={list} bench={bench} view={view} onView={onView} dotsToggle />
+        )}
+      </div>
+    </section>
   )
 }

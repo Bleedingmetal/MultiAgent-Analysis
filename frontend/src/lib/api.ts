@@ -696,6 +696,21 @@ export type LabRunPoint = {
   accuracy: number | null
   cost_per_correct_usd: number | null
   time_per_question_sec: number | null
+  /** For the customizable charts (app/lab.py chart_metrics); absent on older backends */
+  cost_usd?: number | null
+  cost_per_question_usd?: number | null
+  time_p50_sec?: number | null
+  time_p95_sec?: number | null
+  right_every_pass?: number | null
+  same_result_every_pass?: number | null
+  error_rate?: number | null
+  agents?: number | null
+  tokens_per_question?: number | null
+  llm_calls_per_question?: number | null
+  tool_calls_per_question?: number | null
+  ran_by?: string | null
+  multi_agent?: boolean
+  architecture_name?: string
 }
 
 /** A question one run got right and the other got wrong. */
