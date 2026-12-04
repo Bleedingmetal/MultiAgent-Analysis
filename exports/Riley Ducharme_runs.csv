@@ -1,0 +1,40 @@
+Configuration name,Benchmark,Model,Provider,Agent architecture,Accuracy,Latency (seconds),Cost (USD),Cost per success (USD),Consistency,Output consistency,Execution consistency,Reliability (pass^3),Number of tasks,Run ID,Run date
+test 1,finqa,claude-haiku-5-5,anthropic,prompt-chaining,0.7,7.758,0.012663,0.001809,,,,,10,E2E-85B40B0D,2026-11-11T21:14:07.003979+00:00
+test 2,finqa,claude-haiku-5-5,anthropic,single-agent,0.7,1.564,0.003193,0.000456,,,,,10,E2E-1D7EAA29,2026-11-11T21:23:32.446495+00:00
+test 1,tau2-retail,claude-haiku-5-5,anthropic,prompt-chaining,0.9375,69.811,0.252489,0.016833,,,,,25,E2E-C1B64F8B,2026-11-16T19:10:35.503386+00:00
+t2 test (1) Multi,tau2-retail,claude-haiku-5-5,anthropic,prompt-chaining,0.8,56.227,0.063036,0.015759,,,,,25,E2E-E97E96AB,2026-11-16T22:51:15.392753+00:00
+T2 test (1) multi,tau2-retail,claude-haiku-5-5,anthropic,prompt-chaining,0.8333333333333334,53.427,0.090109,0.018022,,,,,25,E2E-C23FD41D,2026-11-16T23:11:26.810431+00:00
+t2 test 1 Multi,finqa,claude-haiku-5-5,anthropic,prompt-chaining,0.7,5.438,0.007281,0.00104,,,,,10,E2E-C43751D7,2026-11-19T20:10:38.623617+00:00
+t2 test 1 Multi,finqa,claude-haiku-5-5,anthropic,prompt-chaining,0.7674418604651163,4.921,0.0318,0.000964,0.961111111111111,0.9444444444444444,1.0,,25,E2E-20E6AA0D,2026-11-19T20:11:27.572017+00:00
+t2 test 1 Multi,tau2-retail,claude-haiku-5-5,anthropic,prompt-chaining,0.7,51.361,0.129371,0.018482,,,,,10,E2E-28C2172B,2026-11-19T20:12:35.738429+00:00
+t2 test 1 Multi,tau2-retail,claude-haiku-5-5,anthropic,prompt-chaining,0.8611111111111112,50.416,0.851397,0.013732,0.8699944888444888,0.88,0.8466482961482962,0.7727272727272727,25,E2E-0136458E,2026-11-19T20:15:36.402846+00:00
+FAB,finqa,claude-haiku-5-5,anthropic,prompt-chaining,0.9,6.195,0.039069,0.001447,1.0,1.0,1.0,0.9,10,E2E-F1D34832,2026-11-22T20:08:44.944213+00:00
+t2 test 1 Multi,finqa,claude-haiku-5-5,anthropic,prompt-chaining,1.0,4.516,0.003242,0.000811,,,,,25,E2E-C3C8A8DF,2026-11-22T20:12:07.730734+00:00
+parallel test,finqa,claude-haiku-5-5,anthropic,parallelization,0.88,6.356,0.072689,0.001652,0.9654782608695651,0.96,0.9782608695652174,,25,E2E-15EB2285,2026-11-22T20:13:36.780034+00:00
+FAB Single,fab,claude-haiku-5-5,anthropic,single-agent,0.833333,62.656,0.279507,0.055901,,,,,25,E2E-B1232BDB,2026-11-30T17:59:55.616046+00:00
+FAB Single,fab,claude-haiku-5-5,anthropic,single-agent,0.655556,59.101,0.249913,0.041652,,,,,10,E2E-45402D05,2026-11-30T18:17:50.918410+00:00
+FAB Single,fab,claude-haiku-5-5,anthropic,single-agent,0.682111,64.096,0.564969,0.040355,,,,,25,E2E-220C9A7E,2026-11-30T18:21:43.403349+00:00
+FAB Single,finqa,claude-haiku-5-5,anthropic,single-agent,1.0,1.578,0.017159,0.000343,0.992,1.0,0.9733333333333333,,25,E2E-CF31D514,2026-11-30T20:31:13.888171+00:00
+FAB Single,fab,claude-haiku-5-5,anthropic,single-agent,0.6875,53.781,0.195764,0.039153,,,,,25,E2E-6FC2DBD2,2026-11-30T20:31:43.435076+00:00
+FAB Single,fab,claude-haiku-5-5,anthropic,single-agent,0.598667,56.699,0.573153,0.044089,0.8596428571428572,1.0,0.5321428571428571,,25,E2E-8BB6EDFD,2026-11-30T20:37:40.824645+00:00
+t2 test 1 Multi,finqa,claude-haiku-5-5,anthropic,prompt-chaining,1.0,4.651,0.009865,0.000822,,,,,25,E2E-8A860B82,2026-12-01T17:17:18.098141+00:00
+t2 test 1 Multi,tau2-retail,claude-haiku-5-5,anthropic,prompt-chaining,0.8169014084507042,66.709,0.626789,0.010807,0.8183993700743701,0.8266666666666667,0.7991090113590115,0.6190476190476191,25,E2E-8411C169,2026-12-01T17:18:19.699320+00:00
+T2 Chat Agent,tau2-retail,claude-haiku-5-5,anthropic,prompt-chaining,0.8333333333333334,57.839,0.639665,0.010661,0.8740541625041625,0.88,0.8601805416805416,0.6818181818181818,25,E2E-D81F30A9,2026-12-02T18:39:56.366681+00:00
+FAB Chat Agent,fab,gpt-4.1,openai,prompt-chaining,0.051339,10.349,1.474112,1.474112,0.5092825348848367,0.5666666666666667,0.3753862273939,0.0,10,E2E-CC8CC8B1,2026-12-02T19:24:44.456720+00:00
+FAB Chat Agent,fab,"gpt-4.1, gpt-4o-mini",openai,prompt-chaining,0.02475,17.279,2.131241,,0.5176117873614092,0.5900000000000001,0.348705957871364,0.0,10,E2E-2D45AF3D,2026-12-02T19:37:47.154753+00:00
+FAB Chat Agent,fab,"gpt-6-luna, gpt-6.2-sol",openai,prompt-chaining,,,0.0,,,,,,10,E2E-9F1F44EF,2026-12-02T19:59:46.114203+00:00
+FAB Chat Agent,fab,"gpt-6-luna, gpt-6.2-sol",openai,prompt-chaining,,,0.0,,,,,,10,E2E-4F602730,2026-12-02T20:00:05.082299+00:00
+FAB Chat Agent,fab,"gpt-6-luna, gpt-6.2-sol",openai,prompt-chaining,,,0.0,,,,,,10,E2E-61C85F67,2026-12-02T20:00:58.510706+00:00
+FAB Chat Agent,fab,"gpt-6-luna, gpt-6.2-sol",openai,prompt-chaining,,,0.0,,,,,,10,E2E-F9AE42A2,2026-12-02T20:01:07.463581+00:00
+FAB Chat Agent,fab,"gpt-6-luna, gpt-6.2-sol",openai,prompt-chaining,,,0.0,,,,,,10,E2E-29943BB6,2026-12-02T20:04:59.759889+00:00
+FAB Chat Agent,fab,"gpt-6-luna, gpt-6.2-sol",openai,prompt-chaining,,,0.0,,,,,,10,E2E-70A2BD54,2026-12-02T20:13:33.779037+00:00
+FAB Chat Agent,fab,"gpt-6-luna, gpt-6.2-sol",openai,prompt-chaining,,,0.0,,,,,,10,E2E-2BEAE9D0,2026-12-02T20:22:19.380630+00:00
+FAB Chat Agent,fab,"gpt-6-luna, gpt-6.2-sol",openai,prompt-chaining,,,0.0,,,,,,10,E2E-DE207235,2026-12-02T20:27:22.764325+00:00
+FinQA Routing,finqa,gpt-6-luna,openai,routing,0.904,3.824,0.108238,0.000479,0.9618,0.96,0.966,0.8759999999999999,50,E2E-5FBB1811,2026-12-03T20:38:44.362916+00:00
+FinQA Routing,finqa,claude-haiku-5-5,anthropic,routing,0.956,2.935,0.157824,0.00066,0.9882374999999999,1.0,0.9607916666666667,0.948,50,E2E-6F5867FE,2026-12-03T20:45:34.382985+00:00
+FinQA Parallel,finqa,gpt-6-luna,openai,parallelization,0.888,6.011,0.23846,0.001074,0.9804333333333333,0.988,0.9627777777777777,0.88,50,E2E-4340B04C,2026-12-03T23:39:18.570637+00:00
+FinQA Parallel,finqa,claude-haiku-5-5,anthropic,parallelization,0.952,6.736,0.513369,0.002157,0.9889999999999999,0.992,0.982,0.9359999999999999,50,E2E-EBD0A04B,2026-12-03T23:48:39.289434+00:00
+FinQA Evaluator,finqa,gpt-6-luna,openai,evaluator-optimizer,0.916,2.857,0.10463,0.000457,0.9784600000000001,0.9940000000000001,0.9422,0.9079999999999999,50,E2E-17EE3330,2026-12-04T00:01:45.344074+00:00
+FinQA Evaluator,finqa,claude-haiku-5-5,anthropic,evaluator-optimizer,0.96,3.209,0.18231,0.00076,0.9818875,0.9840000000000001,0.9769583333333334,0.96,50,E2E-4A7E905E,2026-12-04T00:18:35.920308+00:00
+FinQA Autonomous,finqa,gpt-6-luna,openai,autonomous-agent,0.896,2.047,0.045901,0.000205,0.9696166666666666,0.976,0.9547222222222222,0.8759999999999999,50,E2E-DCA6A3F0,2026-12-04T00:24:54.203216+00:00
+FinQA Autonomous,finqa,claude-haiku-5-5,anthropic,autonomous-agent,0.96,2.221,0.075821,0.000316,0.9909083333333333,1.0,0.9696944444444445,0.96,50,E2E-4FD0A153,2026-12-04T00:34:09.031290+00:00
