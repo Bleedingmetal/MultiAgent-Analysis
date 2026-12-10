@@ -568,6 +568,8 @@ def _assemble_result(
         answer=answer,
         success=scored.success if scored else None,
         latency_sec=round(latency, 3),
+        # One model call per step that used tokens (a skipped route makes none)
+        llm_calls=sum(1 for t in traces if t.prompt_tokens or t.completion_tokens),
         prompt_tokens=sum(t.prompt_tokens for t in traces),
         completion_tokens=sum(t.completion_tokens for t in traces),
         cost_usd=round(sum(t.cost_usd for t in traces), 6),

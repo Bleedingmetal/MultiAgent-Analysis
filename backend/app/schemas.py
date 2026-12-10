@@ -399,3 +399,8 @@ class BatchRun(BaseModel):
     machine: str | None = None
     # Set when served if the run was soft-deleted (app.trash); never saved in the run file
     deleted_at: str | None = None
+    # τ-bench runs: 2 = made by the conversation runner that runs every node of the setup
+    # (parallel, evaluator). Absent on older runs, which may have run as one agent.
+    conversation_runner: int | None = None
+    # Why `architecture` differs from the configuration's (old τ runs that ran as one agent)
+    architecture_note: str | None = None

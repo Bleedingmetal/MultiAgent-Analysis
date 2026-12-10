@@ -78,19 +78,23 @@ export default function RunDetailPage() {
     }
   }, [id])
 
-  function saveAsConfig() {
+  async function saveAsConfig() {
     if (!run?.configuration) {
       setActionError("This run has no saved configuration snapshot.")
       return
     }
-    const saved = cloneConfigurationFromSnapshot(
-      run.configuration as AgentConfiguration,
-      {
-        name: `${run.configuration_name} (from ${run.id})`,
-        modelOverride: model,
-      },
-    )
-    router.push(`/configurations/${saved.id}`)
+    try {
+      const saved = await cloneConfigurationFromSnapshot(
+        run.configuration as AgentConfiguration,
+        {
+          name: `${run.configuration_name} (from ${run.id})`,
+          modelOverride: model,
+        },
+      )
+      router.push(`/configurations/${saved.id}`)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Couldn't save the configuration.")
+    }
   }
 
   async function rerun() {
@@ -233,7 +237,8 @@ export default function RunDetailPage() {
           ["Cost", `$${run.cost_usd.toFixed(5)}`],
           ["Latency", `${run.latency_sec}s`],
           ["Tokens", `${run.prompt_tokens} → ${run.completion_tokens}`],
-          ["LLM calls", String(run.llm_calls ?? 1)],
+          // Older prompt-chain and routing runs saved 0 calls; each of their steps is one call
+          ["LLM calls", String(run.llm_calls || run.steps?.length || 1)],
           ["Architecture", run.architecture],
           ["Task", run.task_id],
         ].map(([label, value]) => (

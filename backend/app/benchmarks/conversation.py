@@ -3,12 +3,24 @@
 Both τ-bench generations drive the loop themselves (their environment executes the
 tools, their simulator plays the customer). What they need from us is a function
 "given the conversation so far and the tool schemas, what does the agent say or
-call next?". `ConversationAgent.respond` is that function, with the architecture
-mapped onto a conversation like this:
+call next?". `ConversationAgent.respond` is that function. What it does is read from
+the configuration's nodes (as the pipeline engine does), not from the run's mode:
 
-- single agent / any pipeline config: the first agent node answers every turn
-- routing: the Router picks one specialist from the customer's opening message
-- prompt chain: earlier steps write private notes each turn; the last step speaks
+- one agent: it answers every turn
+- a Router and 2+ agents: the router picks one specialist from the customer's opening
+  message, and that specialist handles the conversation
+- a Parallel Controller or Aggregator and 2+ agents: every agent proposes the next step
+  each turn (the controller, if any, first gives each a focus); the aggregator picks the
+  one that is carried out (no aggregator: the most common proposal)
+- 2+ agents otherwise (prompt chain): earlier agents write private notes each turn; the
+  last one speaks
+- an Evaluator, with any of the above: before a message reaches the customer or a tool
+  call changes the store, the evaluator works out the right next step itself, compares,
+  and sends the proposal back with feedback until it agrees or its rounds run out.
+  Read-only lookups go through unchecked.
+
+Until 2026-12-10 parallel and evaluator setups ran here as their first agent alone (the
+runner only knew routing and chains); app.batches labels those old runs single-agent.
 
 Every model call is one `TraceStep` so the Runs page can show who spoke when, and
 tool results are written back onto the step that requested them.
@@ -21,6 +33,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.config import settings
 from app.llm import default_model_for, default_provider, infer_provider
 from app.llm_turn import TurnToolCall, chat_turn
 from app.schemas import AgentConfiguration, ConfigurationNode, TraceStep
@@ -37,6 +50,33 @@ NOTE_TASK = (
     "You do not talk to the customer. Write 2-4 short numbered notes for the agent who will: "
     "what the customer needs, what the policy requires, what to check or do next."
 )
+# Solve first, then compare: an evaluator shown only the proposal tends to agree with it
+# (on FinQA it accepted 26 of 40 wrong answers on first look, with empty feedback).
+REVIEW_SYSTEM = (
+    "You review a customer-service agent's proposed next step before it is carried out. "
+    "First, from the <policy> and the conversation alone, work out the correct next step "
+    "yourself: which policy rule applies, what must be verified or confirmed with the customer "
+    "first, and which action with which arguments, or what to tell the customer. Only then "
+    "compare the proposal with yours. Accept if it does what the policy requires (wording may "
+    "differ). Otherwise revise, naming the rule and the exact difference.\n"
+    'Reply with ONLY JSON: {"own_step": "<what you would do>", "verdict": "accept" | "revise", '
+    '"feedback": "<the specific fix, or empty>"}'
+)
+CONTROLLER_SYSTEM = (
+    "You coordinate several customer-service agents who will each propose the next step of "
+    "this conversation. From the customer's opening message, give each agent a focus that "
+    "makes their proposals usefully different (for example policy checks vs order lookups).\n"
+    'Reply with ONLY JSON: {"assignments": {"<agent id>": "<one-sentence focus>"}}'
+)
+AGGREGATOR_TASK = (
+    "Several agents proposed the next step of this customer-service conversation. Choose the "
+    "one that best follows the <policy>: verifications done before any change, the right "
+    "action and arguments, nothing invented. Judge them against the policy, not by how many agree.\n"
+    'Reply with ONLY JSON: {"choose": <proposal number>, "reason": "<one sentence>"}'
+)
+# Tools that only read: their calls skip review (they change nothing and cost a lookup)
+READ_ONLY_PREFIXES = ("get_", "find_", "list_", "calculate", "think")
+TOOL_RESULT_CHARS = 1500
 
 
 @dataclass
@@ -55,6 +95,29 @@ class Reply:
     text: str
     tool_calls: list[TurnToolCall]
     step: TraceStep
+
+
+@dataclass
+class Draft:
+    """One agent's proposed next step, recorded but not yet carried out."""
+    spec: TurnSpec
+    text: str
+    tool_calls: list[TurnToolCall]
+    step: TraceStep
+
+    def describe(self) -> str:
+        if self.tool_calls:
+            return "Call " + "; ".join(f"{c.name}({json.dumps(c.arguments, sort_keys=True)})" for c in self.tool_calls)
+        return f"Tell the customer: {self.text}"
+
+    def signature(self) -> str:
+        if self.tool_calls:
+            return json.dumps(sorted((c.name, json.dumps(c.arguments, sort_keys=True)) for c in self.tool_calls))
+        return " ".join(self.text.lower().split())
+
+    def needs_review(self) -> bool:
+        """A message to the customer or a call that can change the store."""
+        return not self.tool_calls or any(not c.name.startswith(READ_ONLY_PREFIXES) for c in self.tool_calls)
 
 
 @dataclass
@@ -137,10 +200,26 @@ class ConversationAgent:
         if not agents:
             raise RuntimeError("Configuration has no agent nodes to run.")
         self.agents = [spec_for(n, model_override) for n in agents]
-        router = next((n for n in config.nodes if n.type == "router"), None)
-        self.router = spec_for(router, model_override) if router and mode == "routing" else None
-        self.chain = mode == "prompt-chain" and len(self.agents) > 1
+        # What runs comes from the nodes the configuration has, not from `mode`: the page
+        # sends "pipeline" for parallel and evaluator setups, which used to run their
+        # first agent alone here.
+        def first(kind: str) -> TurnSpec | None:
+            node = next((n for n in config.nodes if n.type == kind), None)
+            return spec_for(node, model_override) if node else None
+
+        several = len(self.agents) > 1
+        router = first("router")
+        self.router = router if router and several else None
+        self.controller = first("parallel-controller") if several and not self.router else None
+        self.aggregator = first("aggregator") if several and not self.router else None
+        self.parallel = bool(self.controller or self.aggregator)
+        self.chain = several and not self.router and not self.parallel
+        self.evaluator = first("evaluator")
+        rounds = (self.evaluator.node.metadata or {}).get("maxRounds") if self.evaluator else None
+        self.max_rounds = int(rounds) if isinstance(rounds, (int, float)) and rounds >= 1 \
+            else settings()["max_eval_rounds"]
         self.specialist: TurnSpec | None = None
+        self.focus: dict[str, str] | None = None  # controller's assignment per agent id
         # Chain notes are refreshed when the customer says something new, not after
         # every tool result: that halves the chain's calls without changing what it knows.
         self.notes: str | None = None
@@ -172,29 +251,151 @@ class ConversationAgent:
         # and conversation at full price (a chain's speaker was about 50% cached, against
         # about 99% for a single agent).
         trailer = f"{NOTES_HEADING}\n{notes}" if notes else None
-        system = self._system(speaker)
+        if self.parallel:
+            if self.controller and self.focus is None:
+                self.focus = self._assign(wire)
+            draft = self._pick([self._draft(a, wire, tools, None) for a in self.agents], wire)
+        else:
+            draft = self._draft(speaker, wire, tools, trailer)
+        if self.evaluator:
+            draft = self._review(draft, wire, tools, trailer)
+        # Only the step that is carried out waits for tool results
+        for c in draft.tool_calls:
+            self.trace.pending[c.id] = draft.step
+        text = "" if draft.tool_calls else (draft.text or "I'm sorry, could you say that again?")
+        return Reply(text=text, tool_calls=draft.tool_calls, step=draft.step)
+
+    # -- the steps of a turn -----------------------------------------------------------------
+
+    def _draft(self, spec: TurnSpec, wire: list[dict[str, Any]], tools: list[dict[str, Any]],
+               trailer: str | None) -> Draft:
+        """One agent's proposed next step, recorded on the trace (not carried out)."""
+        focus = (self.focus or {}).get(spec.node.id)
+        system = self._system(spec, f"Your focus in this conversation: {focus}" if focus else "")
         t0 = time.perf_counter()
         self.meter.before_call()
-        result = chat_turn(provider=speaker.provider, model=speaker.model, system=system,
-                           messages=wire, tools=tools, temperature=speaker.temperature, trailer=trailer)
+        result = chat_turn(provider=spec.provider, model=spec.model, system=system,
+                           messages=wire, tools=tools, temperature=spec.temperature, trailer=trailer)
         self.meter.add_cost(result.cost_usd)
         calls = result.tool_calls
-        text = "" if calls else (result.text or "I'm sorry, could you say that again?")
+        last_user = wire[-1].get("content") if wire and wire[-1]["role"] == "user" else ""
         step = self.trace.record(TraceStep(
-            index=0, node_id=speaker.node.id, node_name=speaker.node.name, node_type="model", kind="agent",
-            provider=speaker.provider, model=speaker.model, system_prompt=system,
-            user_prompt=(wire[-1].get("content") if wire and wire[-1]["role"] == "user" else None)
-            if not trailer else "\n\n".join(x for x in [
-                wire[-1].get("content") if wire and wire[-1]["role"] == "user" else "", trailer] if x),
-            output=text or (result.text or ""),
+            index=0, node_id=spec.node.id, node_name=spec.node.name, node_type="model", kind="agent",
+            provider=spec.provider, model=spec.model, system_prompt=system,
+            user_prompt="\n\n".join(x for x in [last_user, trailer] if x) or None,
+            output="" if calls else (result.text or ""),
             tool_calls=[{"id": c.id, "name": c.name, "arguments": c.arguments, "result": None} for c in calls],
             llm_calls=1, prompt_tokens=result.prompt_tokens, completion_tokens=result.completion_tokens,
             cached_tokens=result.cache_read_tokens,
             cost_usd=round(result.cost_usd, 6), latency_sec=round(time.perf_counter() - t0, 3),
         ))
-        for c in calls:
-            self.trace.pending[c.id] = step
-        return Reply(text=text, tool_calls=calls, step=step)
+        return Draft(spec=spec, text="" if calls else (result.text or ""), tool_calls=calls, step=step)
+
+    def _pick(self, drafts: list[Draft], wire: list[dict[str, Any]]) -> Draft:
+        """Parallel: the aggregator chooses which proposal is carried out (no aggregator:
+        the most common proposal, ties to the first agent)."""
+        counts: dict[str, int] = {}
+        for d in drafts:
+            counts[d.signature()] = counts.get(d.signature(), 0) + 1
+        chosen = max(drafts, key=lambda d: counts[d.signature()])  # max keeps the first on ties
+        reason = f"{counts[chosen.signature()]} of {len(drafts)} agents proposed this"
+        if self.aggregator and len(counts) > 1:
+            proposals = "\n".join(f"{i}. {d.spec.node.name}: {d.describe()}" for i, d in enumerate(drafts, 1))
+            data, agg_step = self._ask(
+                self.aggregator, "aggregator", self._system(self.aggregator, AGGREGATOR_TASK),
+                f"{self._transcript(wire)}\n\nProposals for the next step:\n{proposals}",
+                decision_extra={"proposals": [d.describe() for d in drafts]},
+            )
+            try:
+                pick = int(data.get("choose"))
+                if 1 <= pick <= len(drafts):
+                    chosen, reason = drafts[pick - 1], str(data.get("reason") or "")
+            except (TypeError, ValueError):
+                reason += " (the aggregator's choice could not be read)"
+            agg_step.decision.update({"chosen": chosen.spec.node.name, "reason": reason})
+        for d in drafts:
+            d.step.decision = {"proposal": True, "chosen": d is chosen,
+                               **({"reason": reason} if d is chosen else {})}
+        return chosen
+
+    def _review(self, draft: Draft, wire: list[dict[str, Any]], tools: list[dict[str, Any]],
+                trailer: str | None) -> Draft:
+        """Evaluator: check a step that reaches the customer or changes the store; send it
+        back with feedback until the evaluator agrees or its rounds run out."""
+        if not draft.needs_review():
+            return draft
+        assert self.evaluator is not None
+        system = self._system(self.evaluator, REVIEW_SYSTEM)
+        for r in range(1, self.max_rounds + 1):
+            data, step = self._ask(
+                self.evaluator, "evaluator", system,
+                f"{self._transcript(wire)}\n\nProposed next step from {draft.spec.node.name}:\n{draft.describe()}",
+                round_=r, decision_extra={"candidate_from": draft.spec.node.name},
+            )
+            verdict = "accept" if str(data.get("verdict", "")).lower() == "accept" else "revise"
+            feedback = str(data.get("feedback") or "")
+            step.decision.update({"verdict": verdict, "feedback": feedback,
+                                  "own_step": str(data.get("own_step") or ""), "parsed": bool(data)})
+            if verdict == "accept":
+                return draft
+            if r == self.max_rounds:
+                step.decision["note"] = "max rounds reached; keeping last proposal"
+                return draft
+            draft.step.decision = {**(draft.step.decision or {}), "sent_back": True}
+            fix = (f"A reviewer checked your proposed next step against the policy and asked for a change.\n"
+                   f"Your proposal: {draft.describe()}\nReviewer: {feedback or 'it does not follow the policy.'}\n"
+                   "Give the corrected next step.")
+            draft = self._draft(draft.spec, wire, tools, "\n\n".join(x for x in [trailer, fix] if x))
+            draft.step.round = r + 1
+        return draft
+
+    def _assign(self, wire: list[dict[str, Any]]) -> dict[str, str]:
+        """Parallel controller: a focus for each agent, once, from the opening message."""
+        assert self.controller is not None
+        opening = next((m.get("content") for m in wire if m["role"] == "user" and m.get("content")), "")
+        roster = "\n".join(f'- id: "{a.node.id}" | role: {a.role}' for a in self.agents)
+        data, step = self._ask(self.controller, "controller", CONTROLLER_SYSTEM,
+                               f"Customer's opening message:\n{opening}\n\nAgents:\n{roster}")
+        raw = data.get("assignments") if isinstance(data.get("assignments"), dict) else {}
+        ids = {a.node.id for a in self.agents}
+        focus = {k: str(v) for k, v in raw.items() if k in ids and v}
+        step.decision.update({"assignments": focus})
+        return focus
+
+    def _ask(self, spec: TurnSpec, kind: str, system: str, user: str, *, round_: int = 1,
+             decision_extra: dict[str, Any] | None = None) -> tuple[dict[str, Any], TraceStep]:
+        """One JSON-answering call by a control node, recorded on the trace."""
+        t0 = time.perf_counter()
+        self.meter.before_call()
+        result = chat_turn(provider=spec.provider, model=spec.model, system=system,
+                           messages=[{"role": "user", "content": user}], temperature=0.0,
+                           cache_last=False)  # the transcript differs every time
+        self.meter.add_cost(result.cost_usd)
+        data = _json_object(result.text)
+        step = self.trace.record(TraceStep(
+            index=0, node_id=spec.node.id, node_name=spec.node.name, node_type=spec.node.type, kind=kind,
+            round=round_, provider=spec.provider, model=spec.model, system_prompt=system, user_prompt=user,
+            output=result.text, decision=dict(decision_extra or {}),
+            llm_calls=1, prompt_tokens=result.prompt_tokens, completion_tokens=result.completion_tokens,
+            cached_tokens=result.cache_read_tokens,
+            cost_usd=round(result.cost_usd, 6), latency_sec=round(time.perf_counter() - t0, 3),
+        ))
+        return data, step
+
+    @staticmethod
+    def _transcript(wire: list[dict[str, Any]]) -> str:
+        """The whole conversation as text (a reviewer needs the earlier verifications too)."""
+        lines = []
+        for m in wire:
+            if m["role"] == "tool":
+                lines.append(f"tool result: {(m.get('content') or '')[:TOOL_RESULT_CHARS]}")
+            elif m.get("tool_calls"):
+                calls = "; ".join(f"{c['name']}({json.dumps(c.get('arguments'), sort_keys=True)})"
+                                  for c in m["tool_calls"])
+                lines.append(f"agent called: {calls}")
+            else:
+                lines.append(f"{'customer' if m['role'] == 'user' else 'agent'}: {m.get('content') or ''}")
+        return "Conversation so far:\n" + "\n".join(lines)
 
     def tool_result(self, call_id: str, content: str, error: bool = False) -> None:
         self.trace.tool_result(call_id, content, error)
@@ -271,6 +472,15 @@ class ConversationAgent:
             cost_usd=round(result.cost_usd, 6), latency_sec=round(time.perf_counter() - t0, 3),
         ))
         return (earlier + "\n" if earlier else "") + f"[{spec.role}]\n{result.text}"
+
+
+def _json_object(text: str) -> dict[str, Any]:
+    """The JSON object in a control node's reply ({} if there is none)."""
+    try:
+        data = json.loads(text[text.find("{"): text.rfind("}") + 1])
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 # ---- shared helpers for both adapters ------------------------------------------------

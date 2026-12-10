@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1220" viewBox="0 0 1440 1220" font-family="Arial, Helvetica, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#222"/>
+    </marker>
+    <style>
+      .act { fill: #fff; stroke: #222; stroke-width: 1.3; }
+      .dm { fill: #fff; stroke: #222; stroke-width: 1.3; }
+      .bar { fill: #222; }
+      .ln { stroke: #222; stroke-width: 1.3; fill: none; marker-end: url(#a); }
+      .ln0 { stroke: #222; stroke-width: 1.3; fill: none; }
+      .t { font-size: 14px; fill: #111; text-anchor: middle; }
+      .g { font-size: 13px; fill: #222; font-style: italic; }
+      .lg { font-size: 13px; fill: #222; }
+    </style>
+  </defs>
+  <rect width="1440" height="1220" fill="#fff"/>
+
+  <!-- Start and key check -->
+  <circle cx="720" cy="40" r="10" fill="#222"/>
+  <line class="ln" x1="720" y1="50" x2="720" y2="73"/>
+  <rect class="act" x="520" y="75" width="400" height="50" rx="12"/>
+  <text class="t" x="720" y="105">Check that every agent's provider has an API key</text>
+  <line class="ln" x1="720" y1="125" x2="720" y2="152"/>
+  <path class="dm" d="M720,154 L736,170 L720,186 L704,170 z"/>
+
+  <path class="ln" d="M704,170 H330 V203"/>
+  <text class="g" x="517" y="162" text-anchor="middle">[a key is missing]</text>
+  <rect class="act" x="200" y="205" width="260" height="44" rx="12"/>
+  <text class="t" x="330" y="232">Reject the run; nothing is spent</text>
+  <line class="ln" x1="330" y1="249" x2="330" y2="278"/>
+  <circle cx="330" cy="290" r="11" fill="#fff" stroke="#222" stroke-width="1.5"/>
+  <circle cx="330" cy="290" r="6" fill="#222"/>
+
+  <line class="ln" x1="720" y1="186" x2="720" y2="223"/>
+  <text class="g" x="730" y="210">[all keys set]</text>
+  <rect class="act" x="600" y="225" width="240" height="44" rx="12"/>
+  <text class="t" x="720" y="252">Take the next layer</text>
+  <line class="ln" x1="720" y1="269" x2="720" y2="297"/>
+  <path class="dm" d="M720,299 L736,315 L720,331 L704,315 z"/>
+
+  <!-- Branches -->
+  <path class="ln" d="M704,315 H180 V398"/>
+  <path class="ln" d="M500,315 V398"/>
+  <path class="ln" d="M736,315 H1210 V398"/>
+  <path class="ln" d="M940,315 V398"/>
+  <text class="g" x="188" y="362">[router precedes layer]</text>
+  <text class="g" x="508" y="362">[controller precedes layer]</text>
+  <text class="g" x="948" y="362">[no orchestrator]</text>
+  <text class="g" x="1218" y="362">[aggregation layer]</text>
+
+  <!-- Router path -->
+  <rect class="act" x="70" y="400" width="220" height="60" rx="12"/>
+  <text class="t" x="180" y="435">Router selects one agent</text>
+  <line class="ln" x1="180" y1="460" x2="180" y2="518"/>
+  <rect class="act" x="70" y="520" width="220" height="50" rx="12"/>
+  <text class="t" x="180" y="550">Selected agent answers</text>
+
+  <!-- Controller path -->
+  <rect class="act" x="390" y="400" width="220" height="60" rx="12"/>
+  <text class="t" x="500" y="435">Controller splits the task</text>
+  <line class="ln" x1="500" y1="460" x2="500" y2="486"/>
+  <rect class="bar" x="360" y="488" width="280" height="7"/>
+  <line class="ln" x1="400" y1="495" x2="400" y2="518"/>
+  <line class="ln" x1="600" y1="495" x2="600" y2="518"/>
+  <rect class="act" x="315" y="520" width="170" height="50" rx="12"/>
+  <text class="t" x="400" y="542">Worker 1 answers</text>
+  <text class="t" x="400" y="560">its subtask</text>
+  <text class="t" x="500" y="550">…</text>
+  <rect class="act" x="515" y="520" width="170" height="50" rx="12"/>
+  <text class="t" x="600" y="542">Worker n answers</text>
+  <text class="t" x="600" y="560">its subtask</text>
+  <line class="ln" x1="400" y1="570" x2="400" y2="599"/>
+  <line class="ln" x1="600" y1="570" x2="600" y2="599"/>
+  <rect class="bar" x="360" y="601" width="280" height="7"/>
+
+  <!-- Chain and aggregation -->
+  <rect class="act" x="830" y="400" width="220" height="60" rx="12"/>
+  <text class="t" x="940" y="425">Agents answer in sequence,</text>
+  <text class="t" x="940" y="444">each building on the last</text>
+  <rect class="act" x="1100" y="400" width="220" height="60" rx="12"/>
+  <text class="t" x="1210" y="425">Aggregator merges the</text>
+  <text class="t" x="1210" y="444">outputs received so far</text>
+
+  <!-- Merge -->
+  <path class="ln" d="M180,570 H180 V680 H702"/>
+  <path class="ln0" d="M500,608 V680"/>
+  <path class="ln" d="M1210,460 V680 H738"/>
+  <path class="ln0" d="M940,460 V680"/>
+  <path class="dm" d="M720,664 L736,680 L720,696 L704,680 z"/>
+
+  <!-- Evaluator -->
+  <line class="ln" x1="720" y1="696" x2="720" y2="722"/>
+  <path class="dm" d="M720,724 L736,740 L720,756 L704,740 z"/>
+  <path class="ln" d="M704,740 H540 V778"/>
+  <text class="g" x="548" y="768">[evaluator in layer]</text>
+  <rect class="act" x="410" y="780" width="260" height="60" rx="12"/>
+  <text class="t" x="540" y="805">Evaluator reviews; producer</text>
+  <text class="t" x="540" y="824">revises (up to N rounds)</text>
+  <path class="ln" d="M540,840 V890 H702"/>
+  <path class="ln" d="M736,740 H900 V890 H738"/>
+  <text class="g" x="908" y="818">[no evaluator]</text>
+  <path class="dm" d="M720,874 L736,890 L720,906 L704,890 z"/>
+
+  <!-- Layer loop and final answer -->
+  <line class="ln" x1="720" y1="906" x2="720" y2="942"/>
+  <path class="dm" d="M720,944 L736,960 L720,976 L704,960 z"/>
+  <path class="ln" d="M736,960 H1400 V247 H842"/>
+  <text class="g" x="1392" y="600" text-anchor="end">[more layers]</text>
+  <path class="ln" d="M704,960 H500 V1003"/>
+  <text class="g" x="602" y="952" text-anchor="middle">[last layer, several outputs]</text>
+  <rect class="act" x="390" y="1005" width="220" height="44" rx="12"/>
+  <text class="t" x="500" y="1032">Majority vote (no model call)</text>
+  <path class="ln" d="M500,1049 V1115 H528"/>
+  <line class="ln" x1="720" y1="976" x2="720" y2="1088"/>
+  <text class="g" x="730" y="1040">[last layer, one output]</text>
+  <rect class="act" x="530" y="1090" width="380" height="50" rx="12"/>
+  <text class="t" x="720" y="1120">Grade the final answer with the benchmark's grader</text>
+  <line class="ln" x1="720" y1="1140" x2="720" y2="1167"/>
+  <circle cx="720" cy="1180" r="11" fill="#fff" stroke="#222" stroke-width="1.5"/>
+  <circle cx="720" cy="1180" r="6" fill="#222"/>
+
+  <!-- Legend -->
+  <rect x="40" y="960" width="290" height="230" fill="#fff" stroke="#999" stroke-width="1"/>
+  <text x="56" y="986" style="font-size:14px;font-weight:bold;fill:#111">Legend</text>
+  <circle cx="71" cy="1012" r="8" fill="#222"/>
+  <text class="lg" x="100" y="1017">Start</text>
+  <circle cx="71" cy="1044" r="9" fill="#fff" stroke="#222" stroke-width="1.4"/>
+  <circle cx="71" cy="1044" r="5" fill="#222"/>
+  <text class="lg" x="100" y="1049">End</text>
+  <rect class="act" x="56" y="1066" width="30" height="20" rx="6"/>
+  <text class="lg" x="100" y="1081">Action</text>
+  <path class="dm" d="M71,1100 L83,1112 L71,1124 L59,1112 z"/>
+  <text class="lg" x="100" y="1117">Decision or merge</text>
+  <rect class="bar" x="56" y="1140" width="30" height="6"/>
+  <text class="lg" x="100" y="1148">Fork or join (parallel work)</text>
+  <text class="lg" x="100" y="1176">[guard]  condition on a flow</text>
+</svg>

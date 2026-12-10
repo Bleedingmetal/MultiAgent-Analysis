@@ -22,7 +22,7 @@ import type { AgentConfiguration } from "@/types/configuration"
 
 interface Props {
   initialConfiguration: AgentConfiguration
-  onSave: (configuration: AgentConfiguration) => void
+  onSave: (configuration: AgentConfiguration) => void | Promise<void>
   onCancel: () => void
 }
 
@@ -68,7 +68,11 @@ export default function ConfigurationBuilder({
 
     setSaveOpen(false)
     window.setTimeout(() => {
-      onSave(payload)
+      Promise.resolve(onSave(payload)).catch((err: unknown) => {
+        window.alert(
+          `Save failed: ${err instanceof Error ? err.message : "the backend did not answer."}`,
+        )
+      })
     }, 0)
   }
 

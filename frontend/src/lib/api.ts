@@ -231,6 +231,30 @@ export type DatasetTask = {
   metadata: Record<string, unknown>
 }
 
+// Saved configurations live in shared-runs/<name>/configurations/ (backend app.configs)
+export async function listConfigurationsApi<C>(): Promise<{ owner: string; configurations: C[] }> {
+  return api("/api/configurations")
+}
+
+export async function getConfigurationApi<C>(id: string): Promise<C | undefined> {
+  try {
+    return await api<C>(`/api/configurations/${encodeURIComponent(id)}`)
+  } catch {
+    return undefined
+  }
+}
+
+export async function saveConfigurationApi<C extends { id: string }>(config: C): Promise<C> {
+  return api(`/api/configurations/${encodeURIComponent(config.id)}`, {
+    method: "PUT",
+    body: JSON.stringify(config),
+  })
+}
+
+export async function deleteConfigurationApi(id: string): Promise<void> {
+  await api(`/api/configurations/${encodeURIComponent(id)}`, { method: "DELETE" })
+}
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -452,6 +476,8 @@ export type BatchRun = {
   machine?: string | null
   /** When it was soft-deleted (still openable and restorable) */
   deleted_at?: string | null
+  /** Why `architecture` differs from the configuration's (old τ runs that ran as one agent) */
+  architecture_note?: string | null
 }
 
 export function createBatch(body: {

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import threading
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -11,7 +11,7 @@ from app.datasets import registry
 from app.llm import providers_status
 from app.runners.dispatch import CONFIG_ERRORS, execute, preflight
 from app.schemas import BatchRequest, BatchRun, RunRequest, RunResult
-from app import batches, lab, metrics, overview, run_dirs, spend_guard, store, trash
+from app import batches, configs, lab, metrics, overview, run_dirs, spend_guard, store, trash
 
 app = FastAPI(title="Agent Evaluation API", version="0.1.0")
 
@@ -335,6 +335,46 @@ def cancel_batch(batch_id: str):
     if not batch:
         raise HTTPException(status_code=404, detail="End-to-end run not found")
     return batch
+
+
+# Saved configurations (app.configs): shared-runs/<name>/configurations/<id>.json, shared
+# through git like runs. Everyone's are listed; only your own can be changed or deleted.
+
+def _config_error(exc: configs.ConfigError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=str(exc))
+
+
+@app.get("/api/configurations")
+def list_configurations():
+    return {"owner": run_dirs.folder_name(run_dirs.owner()), "configurations": configs.list_all()}
+
+
+@app.get("/api/configurations/{config_id}")
+def get_configuration(config_id: str):
+    try:
+        config = configs.get(config_id)
+    except configs.ConfigError as exc:
+        raise _config_error(exc) from exc
+    if not config:
+        raise HTTPException(status_code=404, detail="Configuration not found")
+    return config
+
+
+@app.put("/api/configurations/{config_id}")
+def save_configuration(config_id: str, body: dict = Body(...)):
+    try:
+        return configs.save(config_id, body)
+    except configs.ConfigError as exc:
+        raise _config_error(exc) from exc
+
+
+@app.delete("/api/configurations/{config_id}")
+def delete_configuration(config_id: str):
+    try:
+        configs.delete(config_id)
+    except configs.ConfigError as exc:
+        raise _config_error(exc) from exc
+    return {"id": config_id, "deleted": True}
 
 
 # Soft delete (app.trash): a deleted run disappears from every list and analysis for the

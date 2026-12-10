@@ -5,6 +5,7 @@ import {
   Clock3,
   Plus,
   Trash2,
+  UserRound,
 } from "lucide-react"
 
 import Link from "next/link"
@@ -238,6 +239,18 @@ function ConfigurationCard({
               )}
             </span>
           </div>
+
+          {configuration.createdBy ? (
+            <div className="flex items-center gap-1.5">
+              <UserRound className="size-3.5" />
+
+              <span>
+                {configuration.mine
+                  ? `${configuration.createdBy} (you)`
+                  : configuration.createdBy}
+              </span>
+            </div>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-2">
@@ -252,18 +265,20 @@ function ConfigurationCard({
             Open
           </Button>
 
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={() =>
-              onDelete(
-                configuration.id,
-              )
-            }
-            aria-label="Delete configuration"
-          >
-            <Trash2 className="size-4" />
-          </Button>
+          {configuration.mine !== false ? (
+            <Button
+              variant="outline"
+              size="icon"
+              onClick={() =>
+                onDelete(
+                  configuration.id,
+                )
+              }
+              aria-label="Delete configuration"
+            >
+              <Trash2 className="size-4" />
+            </Button>
+          ) : null}
         </div>
         </div>
       </CardContent>
@@ -280,13 +295,29 @@ export default function Configurations() {
       AgentConfiguration[]
     >([])
 
+  const [
+    loadError,
+    setLoadError,
+  ] = useState<string | null>(null)
+
+  function reload() {
+    getConfigurations()
+      .then((list) => {
+        setConfigurations(list)
+        setLoadError(null)
+      })
+      .catch((err: unknown) =>
+        setLoadError(
+          err instanceof Error ? err.message : "The backend did not answer.",
+        ),
+      )
+  }
+
   useEffect(() => {
-    setConfigurations(
-      getConfigurations(),
-    )
+    reload()
   }, [])
 
-  function handleDelete(
+  async function handleDelete(
     id: string,
   ) {
     const configuration =
@@ -308,13 +339,17 @@ export default function Configurations() {
       return
     }
 
-    deleteConfiguration(
-      id,
-    )
+    try {
+      await deleteConfiguration(
+        id,
+      )
+    } catch (err) {
+      window.alert(
+        `Delete failed: ${err instanceof Error ? err.message : "the backend did not answer."}`,
+      )
+    }
 
-    setConfigurations(
-      getConfigurations(),
-    )
+    reload()
   }
 
   return (
@@ -410,7 +445,13 @@ export default function Configurations() {
         )}
       </div>
 
-      {configurations.length ===
+      {loadError ? (
+        <p className="text-center text-sm text-destructive">
+          Couldn&apos;t load configurations: {loadError}
+        </p>
+      ) : null}
+
+      {!loadError && configurations.length ===
         0 && (
         <p
           className="

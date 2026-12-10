@@ -78,13 +78,22 @@ function Field({ label, value }: { label: string; value: React.ReactNode }) {
 
 function Breakdown({ batch }: { batch: BatchRun }) {
   const s = batch.summary
+  // Count answers, one per question per pass: the summary's pass and fail counts are per
+  // answer, so dividing them by the number of questions overstated a multi-pass run.
+  const answers = batch.items.flatMap((i) => i.attempts ?? [])
+  const slots = s.attempts_total ?? s.total * Math.max(1, s.passes ?? batch.passes ?? 1)
+  const count = (status: string) => answers.filter((a) => a.status === status).length
+  const notRun = Math.max(0, slots - answers.length)
+  const live = batch.status === "running" || batch.status === "paused"
   const parts = [
-    { key: "passed", n: s.passed },
-    { key: "failed", n: s.failed },
-    { key: "error", n: s.errors },
-    { key: "skipped", n: s.skipped },
-    { key: "pending", n: Math.max(0, s.total - s.done - s.skipped) },
+    { key: "passed", n: count("passed") },
+    { key: "failed", n: count("failed") },
+    { key: "error", n: count("error") },
+    { key: "unscored", n: count("unscored") },
+    { key: "skipped", n: live ? 0 : notRun },
+    { key: "pending", n: live ? notRun : 0 },
   ] as const
+  const total = Math.max(1, slots)
   return (
     <div>
       <div className="flex h-3 overflow-hidden rounded-full bg-[#eef1f6]">
@@ -93,7 +102,7 @@ function Breakdown({ batch }: { batch: BatchRun }) {
             <div
               key={p.key}
               className={cn("h-full", STATUS_STYLE[p.key].cell)}
-              style={{ width: `${(p.n / Math.max(1, s.total)) * 100}%` }}
+              style={{ width: `${(p.n / total) * 100}%` }}
               title={`${STATUS_STYLE[p.key].label}: ${p.n}`}
             />
           ) : null,
@@ -107,7 +116,7 @@ function Breakdown({ batch }: { batch: BatchRun }) {
               <span className={cn("size-2 rounded-full", STATUS_STYLE[p.key].cell)} />
               {STATUS_STYLE[p.key].label}
               <span className="font-data text-mm-dark">
-                {p.n} · {pct(p.n / Math.max(1, s.total), 0)}
+                {p.n} · {pct(p.n / total, 0)}
               </span>
             </li>
           ))}
@@ -173,7 +182,9 @@ export default function BatchDetailPage() {
       .then((b) => {
         if (cancelled) return
         setBatch(b)
-        setConfigExists(Boolean(getConfiguration(b.configuration_id)))
+        getConfiguration(b.configuration_id)
+          .then((c) => !cancelled && setConfigExists(Boolean(c)))
+          .catch(() => !cancelled && setConfigExists(false))
       })
       .catch((e) => !cancelled && setError(e instanceof Error ? e.message : "Not found"))
     return () => {
@@ -406,7 +417,10 @@ export default function BatchDetailPage() {
               <section className="min-w-0 rounded-2xl bg-[#f5f7fb] p-5 lg:col-span-2">
                 <h2 className="text-[15px] font-semibold text-mm-dark">Details</h2>
                 <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-4 xl:grid-cols-3">
-                  <Field label="Architecture" value={batch.architecture} />
+                  <Field
+                    label="Architecture"
+                    value={batch.architecture_note ? `${batch.architecture} (${batch.architecture_note})` : batch.architecture}
+                  />
                   <Field label="Runner" value={MODE_LABEL[batch.mode] ?? batch.mode} />
                   <Field label="Models" value={batch.models.join(", ") || "—"} />
                   <Field

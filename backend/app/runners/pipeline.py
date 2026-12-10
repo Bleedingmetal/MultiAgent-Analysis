@@ -98,11 +98,19 @@ CONTROLLER_SYSTEM = (
     'Reply with ONLY JSON: {"strategy": "split" | "replicate", "rationale": "<one sentence>", '
     '"assignments": [{"worker": "<worker id>", "subtask": "<instructions>"}]}'
 )
+# Solve first, then compare: shown only the candidate, the evaluator mostly agreed with it
+# (FinQA: 26 of 40 wrong answers accepted on first look, with empty feedback). Writing its
+# own answer first (the JSON's first field) makes it check rather than approve.
 EVALUATOR_SYSTEM = (
-    "You are a strict reviewer. Check the candidate answer against the provided evidence: "
-    "correct figures, correct arithmetic, correct units/scale, answers the actual question, "
-    "and follows the required final-answer format. You do not know the reference answer. "
-    'Reply with ONLY JSON: {"verdict": "accept" | "revise", "feedback": "<specific fixes, or empty>"}'
+    "You are a strict reviewer. You do not know the reference answer. First, before judging the "
+    "candidate, work out the answer yourself from the evidence (the task's context, and for "
+    "research tasks the sources and figures the candidate cites): which figures, the arithmetic, "
+    "the units/scale, and what the question actually asks. Then compare the candidate with your "
+    "answer. Accept only if they agree (within rounding) and the candidate follows the required "
+    "final-answer format. Otherwise revise, stating the exact difference (your figure or step vs "
+    "theirs).\n"
+    'Reply with ONLY JSON: {"own_answer": "<your answer with its key working>", '
+    '"verdict": "accept" | "revise", "feedback": "<specific fixes, or empty>"}'
 )
 AGGREGATOR_SYSTEM = (
     "You combine the outputs of several agents into one answer. Reconcile disagreements by "
@@ -470,6 +478,7 @@ class PipelineRun:
             step.decision = {
                 "verdict": verdict,
                 "feedback": feedback,
+                "own_answer": _text(data.get("own_answer")) if data else "",
                 "candidate_from": current.node.name,
                 "parsed": bool(data),
             }

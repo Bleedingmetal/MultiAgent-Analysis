@@ -67,3 +67,6 @@ backend/data/backup-*/
 /PRODUCT.md
 /DESIGN.md
 /.impeccable/
+
+# MQP report figures (local only)
+MQP report items/

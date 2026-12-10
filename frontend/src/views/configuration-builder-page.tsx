@@ -50,10 +50,13 @@ export default function ConfigurationBuilderPage() {
 
   useEffect(() => {
     if (id) {
-      setInitialConfiguration(
-        getConfiguration(id) ?? null,
-      )
-      return
+      let live = true
+      getConfiguration(id)
+        .then((found) => live && setInitialConfiguration(found ?? null))
+        .catch(() => live && setInitialConfiguration(null))
+      return () => {
+        live = false
+      }
     }
 
     setInitialConfiguration(
@@ -108,15 +111,29 @@ export default function ConfigurationBuilderPage() {
     )
   }
 
-  function handleSave(
+  async function handleSave(
     configuration: AgentConfiguration,
   ) {
-    const saved = saveConfiguration(configuration)
+    // Someone else's configuration is saved as your own copy (saveConfiguration)
+    const saved = await saveConfiguration({
+      ...configuration,
+      mine: initialConfiguration?.mine,
+      createdBy: initialConfiguration?.createdBy,
+    })
     // Detail page has Run evaluation — better demo landing than the list.
     router.replace(`/configurations/${saved.id}`)
   }
 
+  const othersCopy =
+    initialConfiguration?.mine === false
+
   return (
+    <>
+    {othersCopy ? (
+      <p className="mx-auto mb-3 w-full max-w-7xl text-sm text-muted-foreground">
+        This configuration was made by {initialConfiguration?.createdBy}. Saving makes your own copy; theirs stays as it is.
+      </p>
+    ) : null}
     <ConfigurationBuilder
       initialConfiguration={
         initialConfiguration!
@@ -130,5 +147,6 @@ export default function ConfigurationBuilderPage() {
         )
       }
     />
+    </>
   )
 }

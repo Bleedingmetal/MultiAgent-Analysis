@@ -231,6 +231,19 @@ def _fab_harness(evaluation: Any) -> dict[str, Any]:
     return {k: ev[k] for k in FAB_HARNESS_KEYS if ev.get(k)}
 
 
+CONTROL_KINDS = ("evaluator", "aggregator", "controller")
+
+
+def control_prompts(steps: list) -> list[str]:
+    """Digests of the system prompts the run's evaluator, aggregator and controller calls
+    were given (steps as dicts or TraceSteps); [] when it has none."""
+    def get(s, k):
+        return s.get(k) if isinstance(s, dict) else getattr(s, k, None)
+
+    return sorted({_digest(get(s, "system_prompt") or "") for s in steps or []
+                   if get(s, "kind") in CONTROL_KINDS and get(s, "system_prompt")})
+
+
 def _sent_prompt(b: BatchRun) -> str:
     """A digest of the system prompt the run actually sent (the app adds the task's own
     instructions at run time, so it is not in the saved configuration). Read from the
@@ -259,6 +272,11 @@ def _sent_prompt(b: BatchRun) -> str:
                     harness = _fab_harness(run.get("evaluation"))
                     if harness:
                         prompt = json.dumps([prompt, harness])
+                    # And what the evaluator, aggregator and controller were told (a
+                    # solve-first evaluator is not the old one). Runs without them keep the old key.
+                    control = control_prompts(steps)
+                    if control:
+                        prompt = json.dumps([prompt, control])
                     break
         _PROMPT_CACHE[(b.id, stamp)] = _digest(prompt)
     return _PROMPT_CACHE[(b.id, stamp)]

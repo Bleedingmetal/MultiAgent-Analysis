@@ -1186,6 +1186,20 @@ export function TradeOffMap({
   const corner = xm.better && ym.better
     ? { x: xm.better === "lower" ? m.l : W - m.r, y: ym.better === "higher" ? m.t : height - m.b, left: xm.better === "lower", top: ym.better === "higher" }
     : null
+  const median = (vals: number[]) => {
+    const o = [...vals].sort((p, q) => p - q)
+    return o.length ? (o.length % 2 ? o[(o.length - 1) / 2] : (o[o.length / 2 - 1] + o[o.length / 2]) / 2) : null
+  }
+  const ideal = (() => {
+    if (!corner || placed.length < 3) return null
+    const mx = median(placed.map(xv)), my = median(placed.map(yv))
+    if (mx == null || my == null) return null
+    const x = sx(mx), y = sy(my)
+    const x0 = corner.left ? m.l : x, x1 = corner.left ? x : W - m.r
+    const y0 = corner.top ? m.t : y, y1 = corner.top ? y : height - m.b
+    if (x1 - x0 < 24 || y1 - y0 < 18) return null
+    return { x0, x1, y0, y1 }
+  })()
   const frontier = useMemo(() => {
     if (!xm.better || !ym.better) return [] as LabRunPoint[]
     const sign = (key: MetricKey) => (metric(key).better === "lower" ? -1 : 1)
@@ -1261,23 +1275,27 @@ export function TradeOffMap({
       <div ref={box} className="relative w-full" style={{ height }} title={onPick ? "Click a run to compare it with another" : "Click a run to open it"}>
         {width ? (
           <svg width={W} height={height} role="group" aria-label={`Every run by ${xLabel.toLowerCase()} and ${yLabel.toLowerCase()}`} className="block overflow-visible">
-            {corner && !hasTarget ? (
+            {ideal && !hasTarget ? (
               <g aria-hidden>
-                <defs>
-                  <radialGradient id={`better-${xKey}-${yKey}`} cx={corner.left ? "0%" : "100%"} cy={corner.top ? "0%" : "100%"} r="70%">
-                    <stop offset="0%" className="[stop-color:#0265ff] dark:[stop-color:#5b9bff]" stopOpacity={0.16} />
-                    <stop offset="100%" className="[stop-color:#0265ff] dark:[stop-color:#5b9bff]" stopOpacity={0} />
-                  </radialGradient>
-                </defs>
-                <rect x={m.l} y={m.t} width={W - m.l - m.r} height={height - m.t - m.b} fill={`url(#better-${xKey}-${yKey})`} />
+                <rect
+                  x={ideal.x0}
+                  y={ideal.y0}
+                  width={ideal.x1 - ideal.x0}
+                  height={ideal.y1 - ideal.y0}
+                  rx={6}
+                  className={cn(blueFill, blueStroke)}
+                  fillOpacity={0.07}
+                  strokeOpacity={0.35}
+                  strokeDasharray="4 4"
+                />
                 <text
-                  x={corner.left ? m.l + 10 : W - m.r - 10}
-                  y={corner.top ? m.t + 16 : height - m.b - 10}
-                  textAnchor={corner.left ? "start" : "end"}
+                  x={corner!.left ? ideal.x0 + 10 : ideal.x1 - 10}
+                  y={corner!.top ? ideal.y0 + 17 : ideal.y1 - 9}
+                  textAnchor={corner!.left ? "start" : "end"}
                   className={cn("font-medium", blueFill)}
                   style={{ fontSize: 12 }}
                 >
-                  Better
+                  Ideal zone
                 </text>
               </g>
             ) : null}
@@ -1457,6 +1475,14 @@ export function TradeOffMap({
           </svg>
           Didn&rsquo;t finish
         </li>
+        {ideal && !hasTarget ? (
+          <li className="inline-flex items-center gap-1.5" title="Better than the middle run on both axes">
+            <svg width="12" height="10" aria-hidden>
+              <rect x="0.5" y="0.5" width="11" height="9" rx="2" className={cn(blueFill, blueStroke)} fillOpacity={0.12} strokeOpacity={0.5} strokeDasharray="2 2" />
+            </svg>
+            Ideal zone: better than the middle run on both
+          </li>
+        ) : null}
         {hasTarget ? (
           <li className="inline-flex items-center gap-1.5">
             <svg width="12" height="10" aria-hidden>

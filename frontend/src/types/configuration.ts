@@ -125,4 +125,8 @@ export interface AgentConfiguration {
   layers: ConfigurationLayer[]
   nodes: ConfigurationNode[]
   edges: ConfigurationEdge[]
+
+  // Set by the backend from the shared-runs/<name>/ folder the file sits in (never saved)
+  createdBy?: string
+  mine?: boolean
 }

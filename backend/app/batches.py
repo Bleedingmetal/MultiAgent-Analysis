@@ -56,6 +56,36 @@ _batch_dir: dict[str, Path] = {}
 _loaded = False
 # A projection needs a few results before it means anything
 PROJECTION_MIN_ATTEMPTS = 3
+# τ-bench conversation runner that runs every node of a setup (app.benchmarks.conversation)
+CONVERSATION_RUNNER = 2
+SINGLE_AGENT_NOTE = (
+    "Ran as a single agent: before 2026-12-10 the τ-bench runner used only this setup's first "
+    "agent and ignored its {ignored}."
+)
+
+
+def relabel_single_agent(batch: BatchRun) -> None:
+    """A τ-bench run made before the runner handled parallel and evaluator setups ran only
+    the configuration's first agent; label it single-agent so comparisons treat it as one.
+    What the old runner did run: the router in routing mode, the chain in prompt-chain mode."""
+    cfg = batch.configuration
+    if (not batch.benchmark_id.startswith("tau") or batch.conversation_runner or not cfg
+            or batch.architecture == "single-agent"):
+        return
+    types = [n.type for n in cfg.nodes]
+    agents = types.count("model")
+    if (batch.mode == "routing" and "router" in types and agents > 1) or (
+            batch.mode == "prompt-chain" and agents > 1):
+        return
+    ignored = [label for kind, label in (("parallel-controller", "parallel controller"),
+                                          ("aggregator", "aggregator"), ("evaluator", "evaluator"),
+                                          ("router", "router")) if kind in types]
+    if agents > 1:
+        ignored.append("other agent" if agents == 2 else f"other {agents - 1} agents")
+    if not ignored:
+        return
+    batch.architecture_note = SINGLE_AGENT_NOTE.format(ignored=", ".join(ignored))
+    batch.architecture = "single-agent"
 
 
 def _usd(value: float) -> str:
@@ -119,6 +149,7 @@ def _ensure_loaded() -> None:
                 _batch_dir[batch.id] = folder
                 if not batch.ran_by and who:
                     batch.ran_by = who
+                relabel_single_agent(batch)
                 if batch.status == "running":
                     # The server stopped while this batch was running (or, for someone
                     # else's run, they pushed it before it finished)
@@ -342,6 +373,7 @@ def start(req: BatchRequest) -> BatchRun:
         models=list(dict.fromkeys(models)),
         ran_by=run_dirs.owner(),
         machine=run_dirs.machine(),
+        conversation_runner=CONVERSATION_RUNNER if req.benchmark_id.startswith("tau") else None,
         configuration=req.configuration,
         items=[
             BatchItem(
@@ -621,5 +653,7 @@ def get_run(run_id: str) -> RunResult | None:
                 if run.id == run_id:
                     batch = _batches.get(batch_id)
                     run.ran_by = run.ran_by or (batch.ran_by if batch else None)
+                    if batch and batch.architecture_note:
+                        run.architecture = batch.architecture  # old τ run that ran as one agent
                     return run
     return None

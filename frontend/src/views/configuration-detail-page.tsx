@@ -67,13 +67,23 @@ export default function ConfigurationDetailPage() {
   const id = params?.id
 
   const [configuration, setConfiguration] = useState<
-    ReturnType<typeof getConfiguration> | undefined
+    Awaited<ReturnType<typeof getConfiguration>> | undefined
   >(undefined)
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
-    setConfiguration(id ? getConfiguration(id) : undefined)
-    setReady(true)
+    let live = true
+    setReady(false)
+    ;(id ? getConfiguration(id) : Promise.resolve(undefined))
+      .catch(() => undefined)
+      .then((found) => {
+        if (!live) return
+        setConfiguration(found)
+        setReady(true)
+      })
+    return () => {
+      live = false
+    }
   }, [id])
 
   if (!ready) return null
@@ -124,6 +134,12 @@ export default function ConfigurationDetailPage() {
             {models.length} {models.length === 1 ? "model" : "models"}
             <span className="mx-2 text-border">/</span>
             {formatDate(configuration.updatedAt)}
+            {configuration.createdBy ? (
+              <>
+                <span className="mx-2 text-border">/</span>
+                by {configuration.createdBy}
+              </>
+            ) : null}
           </p>
         </div>
         <Button
@@ -132,7 +148,7 @@ export default function ConfigurationDetailPage() {
           className="h-10 rounded-full border-border/80 px-4 text-sm"
         >
           <PencilSimple className="size-4" weight="bold" />
-          Edit
+          {configuration.mine === false ? "Edit a copy" : "Edit"}
         </Button>
       </Reveal>
 

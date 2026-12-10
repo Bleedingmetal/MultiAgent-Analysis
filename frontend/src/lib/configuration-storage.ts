@@ -1,6 +1,10 @@
 import {
-  DEFAULT_MODEL,
-  DEFAULT_PROVIDER,
+  deleteConfigurationApi,
+  getConfigurationApi,
+  listConfigurationsApi,
+  saveConfigurationApi,
+} from "@/lib/api"
+import {
   providerForModel,
 } from "@/lib/provider-models"
 import {
@@ -11,159 +15,97 @@ import type {
   AgentConfiguration,
 } from "@/types/configuration"
 
-const STORAGE_KEY =
+// Configurations are saved by the backend in shared-runs/<name>/configurations/, next
+// to that person's runs, so they are shared through git like runs: commit and push to
+// share yours, pull to get everyone's. <name> is the same RUN_OWNER the runs use. Anyone
+// can open and run anyone's configuration; only its creator can change or delete it.
+
+// Before this, configurations lived only in this browser. They are uploaded to this
+// person's folder the first time the list loads, then the old copy is left alone.
+const OLD_STORAGE_KEY =
   "massmutual-agent-configurations-v1"
+const MOVED_KEY =
+  "massmutual-configurations-moved-to-shared-runs-v1"
 
-// Run once per browser (2026-11-10): a two-pass τ²-bench batch on Sonnet was on
-// course for about $10, so every saved configuration was moved to the cheapest
-// Claude. Bump the key to run it again.
-const CHEAPEST_MIGRATION_KEY = "massmutual-cheapest-models-v1"
+let moving: Promise<void> | null = null
 
-function migrateToCheapestModel(
-  configurations: AgentConfiguration[],
-): AgentConfiguration[] {
-  try {
-    if (localStorage.getItem(CHEAPEST_MIGRATION_KEY)) return configurations
-  } catch {
-    return configurations
-  }
-  const migrated = configurations.map((configuration) => ({
-    ...configuration,
-    nodes: configuration.nodes.map((node) =>
-      node.modelSettings
-        ? {
-            ...node,
-            modelSettings: {
-              ...node.modelSettings,
-              provider: DEFAULT_PROVIDER,
-              model: DEFAULT_MODEL,
-            },
-          }
-        : node,
-    ),
-  }))
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated))
-    localStorage.setItem(CHEAPEST_MIGRATION_KEY, new Date().toISOString())
-  } catch {
-    /* storage unavailable: still return the cheaper configs for this session */
-  }
-  return migrated
-}
-
-export function getConfigurations():
-  AgentConfiguration[] {
-  if (typeof window === "undefined") {
-    return []
-  }
-
-  try {
-    const stored =
-      localStorage.getItem(
-        STORAGE_KEY,
-      )
-
-    if (!stored) {
-      return []
+function moveBrowserConfigurations(): Promise<void> {
+  if (typeof window === "undefined") return Promise.resolve()
+  moving ??= (async () => {
+    let stored: AgentConfiguration[] = []
+    try {
+      if (localStorage.getItem(MOVED_KEY)) return
+      stored = JSON.parse(localStorage.getItem(OLD_STORAGE_KEY) ?? "[]")
+    } catch {
+      return
     }
-
-    const configurations =
-      migrateToCheapestModel(
-        JSON.parse(
-          stored,
-        ) as AgentConfiguration[],
-      )
-
-    return configurations.sort(
-      (a, b) =>
-        new Date(
-          b.updatedAt,
-        ).getTime() -
-        new Date(
-          a.updatedAt,
-        ).getTime(),
-    )
-  } catch {
-    return []
-  }
+    if (Array.isArray(stored) && stored.length) {
+      const { configurations: existing } = await listConfigurationsApi<AgentConfiguration>()
+      const known = new Set(existing.map((c) => c.id))
+      for (const configuration of stored) {
+        if (configuration?.id && !known.has(configuration.id)) {
+          await saveConfigurationApi(configuration)
+        }
+      }
+    }
+    try {
+      localStorage.setItem(MOVED_KEY, new Date().toISOString())
+    } catch {
+      /* storage unavailable: the upload skips ids already saved next time */
+    }
+  })().catch(() => {
+    moving = null // backend offline: try again on the next load
+  })
+  return moving
 }
 
-export function getConfiguration(
+/** Everyone's configurations, newest change first, each with `createdBy`. */
+export async function getConfigurations(): Promise<AgentConfiguration[]> {
+  await moveBrowserConfigurations()
+  const { configurations } = await listConfigurationsApi<AgentConfiguration>()
+  return configurations
+}
+
+export async function getConfiguration(
   id: string,
-):
-  | AgentConfiguration
-  | undefined {
-  return getConfigurations().find(
-    (configuration) =>
-      configuration.id === id,
-  )
+): Promise<AgentConfiguration | undefined> {
+  await moveBrowserConfigurations()
+  return getConfigurationApi<AgentConfiguration>(id)
 }
 
-export function saveConfiguration(
-  configuration:
-    AgentConfiguration,
-) {
-  if (typeof window === "undefined") {
-    return configuration
-  }
-
-  const configurations =
-    getConfigurations()
-
-  const existingIndex =
-    configurations.findIndex(
-      (item) =>
-        item.id ===
-        configuration.id,
-    )
-
-  const savedConfiguration = {
-    ...configuration,
-
-    updatedAt:
-      new Date().toISOString(),
-  }
-
-  if (existingIndex >= 0) {
-    configurations[
-      existingIndex
-    ] = savedConfiguration
-  } else {
-    configurations.push(
-      savedConfiguration,
-    )
-  }
-
-  localStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify(
-      configurations,
-    ),
-  )
-
-  return savedConfiguration
+/** Save one of your own configurations. Someone else's is saved as your own copy. */
+export async function saveConfiguration(
+  configuration: AgentConfiguration,
+): Promise<AgentConfiguration> {
+  const toSave =
+    configuration.mine === false
+      ? asOwnCopy(configuration)
+      : configuration
+  return saveConfigurationApi({
+    ...toSave,
+    updatedAt: new Date().toISOString(),
+  })
 }
 
-export function deleteConfiguration(
+export async function deleteConfiguration(
   id: string,
-) {
-  if (typeof window === "undefined") {
-    return
+): Promise<void> {
+  await deleteConfigurationApi(id)
+}
+
+function asOwnCopy(
+  configuration: AgentConfiguration,
+): AgentConfiguration {
+  const now = new Date().toISOString()
+  const { createdBy, mine, ...rest } = configuration
+  void mine
+  return {
+    ...rest,
+    id: crypto.randomUUID(),
+    name: `${configuration.name} (copy of ${createdBy ?? "a teammate"}'s)`,
+    createdAt: now,
+    updatedAt: now,
   }
-
-  const configurations =
-    getConfigurations().filter(
-      (configuration) =>
-        configuration.id !==
-        id,
-    )
-
-  localStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify(
-      configurations,
-    ),
-  )
 }
 
 export function createNewConfiguration():
@@ -193,16 +135,18 @@ export function createNewConfiguration():
   }
 }
 
-/** Clone a run's config snapshot into local configs for edit + rerun. */
-export function cloneConfigurationFromSnapshot(
+/** Clone a run's config snapshot into a new configuration of yours, for edit + rerun. */
+export async function cloneConfigurationFromSnapshot(
   snapshot: AgentConfiguration,
   options?: {
     name?: string
     modelOverride?: string
   },
-): AgentConfiguration {
+): Promise<AgentConfiguration> {
   const now = new Date().toISOString()
   const cloned = structuredClone(snapshot)
+  delete cloned.createdBy
+  delete cloned.mine
 
   if (options?.modelOverride) {
     const modelNode = cloned.nodes.find((n) => n.type === "model")
@@ -217,7 +161,7 @@ export function cloneConfigurationFromSnapshot(
     }
   }
 
-  const saved = saveConfiguration({
+  return saveConfiguration({
     ...cloned,
     id: crypto.randomUUID(),
     name:
@@ -226,6 +170,4 @@ export function cloneConfigurationFromSnapshot(
     createdAt: now,
     updatedAt: now,
   })
-
-  return saved
 }

@@ -1,29 +1,36 @@
 # 7. Software Design
 
-Design of the Agent Evaluation app (WPI MQP × MassMutual), drawn from the code as of 2026-11-30.
+Design of the Agent Evaluation app (WPI MQP × MassMutual), drawn from the code as of 2026-12-03.
 
 Every figure is in `docs/design/` as SVG (vector, for print) and PNG (2× resolution, for Word or
-Google Docs). The Mermaid source of each UML and ER diagram is below; paste it into
+Google Docs). Under each figure are two or three paragraphs written to go straight under it in the
+report. The Mermaid source of each UML and ER diagram is kept here too; paste it into
 [mermaid.live](https://mermaid.live) to edit and re-export.
 
-| Item | Figure | Notation | Files |
-| --- | --- | --- | --- |
-| a | High-level architecture | C4 model, container level | `architecture.svg`, `.png` |
-| b | Context diagram | C4 model, system context | `context.svg`, `.png` |
-| c.i | Class diagram: domain model | UML 2.5 class diagram | `class-domain-model.svg`, `.png` |
-| c.i | Class diagram: pipeline engine | UML 2.5 class diagram | `class-pipeline-engine.svg`, `.png` |
-| c.i | Class diagram: conversations and budgets | UML 2.5 class diagram | `class-conversations-budgets.svg`, `.png` |
-| c.ii | Sequence: end-to-end run | UML 2.5 sequence diagram | `seq-end-to-end-run.svg`, `.png` |
-| c.ii | Sequence: one FAB question | UML 2.5 sequence diagram | `seq-fab-question.svg`, `.png` |
-| c.ii | Sequence: one τ²-bench turn | UML 2.5 sequence diagram | `seq-tau-turn.svg`, `.png` |
-| c.ii | Sequence: comparing two runs in the Lab | UML 2.5 sequence diagram | `seq-lab-compare.svg`, `.png` |
-| c.ii | State machine: end-to-end run | UML 2.5 state machine | `state-batch-run.svg`, `.png` |
-| c.ii | State machine: one question | UML 2.5 state machine | `state-batch-item.svg`, `.png` |
-| c.iii | Entity-relationship diagram | Crow's foot (Information Engineering) | `er-data-model.svg`, `.png` |
+## What the template asks for, and what applies to us
 
-The architecture and context views are not UML diagrams: UML has no standard notation for either,
-and the C4 model (Simon Brown) is the common industry choice for them. Sections c.i to c.iii follow
-UML 2.5 and crow's-foot conventions; the notes under each diagram say how.
+The section 7 template is written for every kind of project. This is what each item means for this app.
+
+| Template item | Applies? | What we include |
+| --- | --- | --- |
+| a. High-level architecture | Yes | Figure 1, C4 container view |
+| b. Context diagram | Yes | Figure 2, C4 system context |
+| c.i Class diagram (own classes only) | Yes | Figure 3 (data model) and Figure 4 (execution engine). Libraries (FastAPI, React, the τ-bench packages) appear only where our classes extend them |
+| c.ii UML diagrams as appropriate | Yes, five | Figure 5, activity diagram: how any agent architecture runs. Figures 6–8, one sequence diagram per kind of benchmark. Figure 9, state machine of an end-to-end run |
+| c.iii ER diagram for databases | Partly | There is no database server, but runs are structured records in JSON files, so Figure 10 is the logical data model |
+| c.iv Design patterns | Yes | Table, no figure |
+| d. Software security design | Yes, short | API keys, spending limits, benchmark integrity, local-only access |
+| e. UI design and mockups | Yes | The UI is built, so screenshots of the running app replace mockups |
+
+**One diagram per dataset or per architecture?** Per kind of benchmark for the sequence diagrams,
+and one diagram for all architectures. In the code, the benchmark decides *which code runs*: the
+dispatcher sends FinQA, FAB and the τ-benchmarks down different paths, with different tools,
+graders and turn structures. The architecture (single agent, chain, router, orchestrator and
+workers, evaluator, vote) is *data*: a configuration of layers and nodes that one engine
+interprets. Drawing a UML diagram per architecture would draw the same code five times with
+different inputs, so the architectures are abstracted into one activity diagram (Figure 5) whose
+branches are the architecture types. τ-bench and τ²-bench share one sequence diagram because they
+run the same conversation loop; only the package underneath differs.
 
 ---
 
@@ -34,26 +41,23 @@ UML 2.5 and crow's-foot conventions; the notes under each diagram say how.
 **Figure 1.** Container view (C4 level 2). Blue-outlined boxes are deployable containers; white
 boxes are components inside them; dashed boxes are external systems.
 
-- **Web UI** (Next.js 15, React, TypeScript, Tailwind CSS, shadcn/ui). Each page is a view in
-  `frontend/src/views/`. Configurations and agent prompt presets are kept in the browser's
-  localStorage and sent to the backend as a snapshot with each run. All server calls go through
-  one client module, `src/lib/api.ts`.
-- **API server** (Python 3.12, FastAPI, Uvicorn, Pydantic), in four layers:
-  - **Control.** The REST API validates every request. The spend guard enforces the per-run,
-    per-question and daily caps. End-to-end runs (`batches.py`) run one configuration over a fixed
-    sample of questions on a worker pool, in several passes if asked. They save progress after every
-    question, project the final cost and pause before going over the cap.
-  - **Execution engines.** The dispatcher picks the runner for the benchmark and architecture. The
-    pipeline engine runs any layout: chains, a router choosing one agent, a controller splitting work
-    across parallel workers, evaluator loops, aggregators, tool loops and a majority vote. Dedicated
-    prompt-chain and routing runners serve FinQA. The conversation agent answers τ-bench turns.
-  - **Benchmark adapters.** FinQA questions and the numeric grader. τ-bench and τ²-bench through
-    their official packages, which run the store tools, the simulated customer and the grading. FAB,
-    which gives agents SEC research tools and grades answers against rubrics with an LLM judge.
-  - **Model gateway.** One interface over Anthropic, OpenAI and Google models, with tool calling,
-    prompt caching, cost per call and a budget check before every call.
-- **Analysis** (Overview, Lab, Metrics) reads stored runs only; it never calls a model.
-- **File storage.** JSON and JSON Lines files under `backend/data/`; there is no database server.
+The app has two containers, a web UI and an API server, which talk over REST and JSON. The web UI
+(Next.js 15, React, TypeScript, Tailwind CSS) holds the pages a team member works in: the Overview
+and Lab for reading results, the Benchmarks page, the configuration builder where agent setups are
+designed, and the run history with full traces. Configurations live in the browser and are sent to
+the server as a snapshot with every run, so a result always records exactly what produced it.
+
+The API server (Python 3.12, FastAPI) is layered. The control layer validates requests, enforces
+the spending limits and runs end-to-end evaluations on a worker pool. The execution layer picks the
+runner for the benchmark and interprets the configuration. The benchmark adapters wrap each
+dataset's questions, tools and grader, using the official τ-bench packages where they exist. All
+model calls go through one model gateway that hides the differences between Anthropic, OpenAI and
+Google, counts tokens and cost, and checks the budget before every call. The analysis components
+only read stored runs and never call a model.
+
+There is no database server. Runs are JSON files in `shared-runs/`, one folder per team member,
+and that folder is committed to the team's GitHub repository. Pulling the repository is how
+everyone sees everyone else's runs, tagged with who ran them.
 
 ---
 
@@ -61,22 +65,25 @@ boxes are components inside them; dashed boxes are external systems.
 
 ![System context](design/context.svg)
 
-**Figure 2.** System context (C4 level 1). The system is shown as one box; arrows are the
-interactions with each user role and external system.
+**Figure 2.** System context (C4 level 1). The system is one box; arrows are its interactions with
+user roles and external systems.
 
-Three user roles use the app through a browser. The app calls the LLM providers with the team's
-own API keys, which are kept on the server in `backend/.env`. For FAB it searches and downloads SEC
-filings, and uses Tavily and Tiingo when keys are set. The τ-bench packages run inside the backend
-process: they execute the store's tools, play the customer (itself an LLM) and grade the
-conversation. Benchmark data and the τ-bench packages come from GitHub during setup.
+Three kinds of people use the app through a browser: team members who design and run agent
+setups, the sponsor's reviewers who read the comparisons, and readers of the final report. The app
+calls the LLM providers (Anthropic, OpenAI, Google) with the team's own API keys, which stay on
+the server.
+
+For the FAB benchmark the agents search and read SEC EDGAR filings, and can use Tavily search and
+Tiingo prices when keys are set. The τ-bench packages run inside the server process: they hold the
+simulated store, play the customer (itself an LLM) and grade each conversation. Benchmark data and
+the packages are downloaded from GitHub during setup, and run results are shared between team
+members through the GitHub repository.
 
 ---
 
 ## c. Models
 
-### c.i Class diagram: domain model
-
-Persistent and exchanged data (`backend/app/schemas.py`, Pydantic models).
+### c.i Class diagram: data model
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "fontSize": "13px", "primaryColor": "#ffffff", "primaryBorderColor": "#1b2540", "primaryTextColor": "#1b2540", "lineColor": "#475069", "secondaryColor": "#eef2f8", "tertiaryColor": "#f5f8fd"}}}%%
@@ -95,7 +102,6 @@ classDiagram
         +type: str
         +layerId: str
         +order: int
-        +metadata: dict
     }
     class ModelSettings {
         +provider: str
@@ -106,41 +112,33 @@ classDiagram
     }
     class PromptStepSettings {
         +role: str
-        +objective: str
         +instructions: str
-        +promptTemplate: str
         +outputFormat: str
         +routeId: str
     }
-    class RouterSettings {
-        +instructions: str
-        +fallbackRouteId: str
-    }
-    class BatchRequest {
-        +mode: str
+    class Task {
+        +id: str
         +benchmark_id: str
-        +size: int
-        +budget_usd: float
-        +concurrency: int
-        +passes: int
-        +task_ids: str[0..*]
-        +purpose: str
+        +question: str
+        +expected_answer: str
+        +metadata: dict
     }
     class BatchRun {
         +id: str
-        +configuration_id: str
         +benchmark_id: str
         +size: int
         +passes: int
         +budget_usd: float
         +status: BatchStatus
         +stop_reason: str
+        +ran_by: str
+        +machine: str
+        +deleted_at: str
     }
     class BatchSummary {
         +done: int
         +pass_rate: float
         +pass_all_rate: float
-        +pass_any_rate: float
         +mean_score: float
         +cost_usd: float
         +projected_cost_usd: float
@@ -148,10 +146,7 @@ classDiagram
     class BatchItem {
         +index: int
         +task_id: str
-        +status: BatchItemStatus
-        +run_id: str
-        +success: bool
-        +cost_usd: float
+        +status: str
     }
     class BatchAttempt {
         +pass_index: int
@@ -159,12 +154,11 @@ classDiagram
         +run_id: str
         +score: float
         +cost_usd: float
+        +error: str
     }
     class RunResult {
         +id: str
-        +benchmark_id: str
         +task_id: str
-        +architecture: str
         +model: str
         +answer: str
         +success: bool
@@ -172,7 +166,8 @@ classDiagram
         +cost_usd: float
         +latency_sec: float
         +evaluation: dict
-        +parent_run_id: str
+        +ran_by: str
+        +deleted_at: str
     }
     class TraceStep {
         +index: int
@@ -180,33 +175,14 @@ classDiagram
         +kind: str
         +model: str
         +output: str
-        +decision: dict
         +tool_calls: dict[0..*]
         +prompt_tokens: int
-        +cached_tokens: int
         +cost_usd: float
-        +tool_scope: str
     }
-    class ChainStepTrace {
-        +index: int
-        +role: str
-        +step_kind: str
-        +selected_route: str
-        +status: str
-        +structured_output: dict
-    }
-    class FinQAReasoningComparison {
-        +expected_program: str
-        +agent_program: str
-        +execution_matches_expected: bool
-    }
-    class Task {
-        +id: str
-        +benchmark_id: str
-        +question: str
-        +expected_answer: str
-        +context: str
-        +metadata: dict
+    class DeletionMark {
+        +run_id: str
+        +deleted_at: str
+        +deleted_by: str
     }
     class BatchStatus {
         <<enumeration>>
@@ -218,50 +194,43 @@ classDiagram
         interrupted
         failed
     }
-    class BatchItemStatus {
-        <<enumeration>>
-        pending
-        running
-        passed
-        failed
-        mixed
-        unscored
-        error
-        skipped
-    }
 
     AgentConfiguration "1" *-- "1..*" ConfigurationNode : nodes
     ConfigurationNode "1" *-- "0..1" ModelSettings : modelSettings
     ConfigurationNode "1" *-- "0..1" PromptStepSettings : promptStep
-    ConfigurationNode "1" *-- "0..1" RouterSettings : routerSettings
-    BatchRequest "1" *-- "1" AgentConfiguration : configuration
+    BatchRun "1" *-- "1" AgentConfiguration : configuration snapshot
     BatchRun "1" *-- "1" BatchSummary : summary
-    BatchRun "1" *-- "0..*" BatchItem : items
+    BatchRun "1" *-- "1..*" BatchItem : items
     BatchItem "1" *-- "0..*" BatchAttempt : attempts
-    BatchAttempt "0..1" --> "0..1" RunResult : run_id
     BatchItem "0..*" --> "1" Task : task_id
-    RunResult "1" *-- "0..1" AgentConfiguration : configuration snapshot
+    BatchAttempt "0..1" --> "0..1" RunResult : run_id
+    RunResult "1" *-- "1" AgentConfiguration : configuration snapshot
     RunResult "1" *-- "0..*" TraceStep : steps
-    RunResult "1" *-- "0..*" ChainStepTrace : steps
-    RunResult "1" *-- "0..1" FinQAReasoningComparison : reasoning_comparison
+    DeletionMark "0..1" --> "1" RunResult : run_id
     BatchRun ..> BatchStatus
-    BatchItem ..> BatchItemStatus
 ```
 
-**Notation.** Attributes are written `visibility name: type`, with `[0..*]` for collections.
-A filled diamond (composition) means the part is stored inside the whole and has no life of its own:
-a run keeps its own copy of the configuration it ran with, which is why `RunResult` composes an
-`AgentConfiguration` snapshot. A plain arrow (directed association) is a reference by id, read
-across the role name (`task_id`, `run_id`); a rerun's link to its original is the attribute
-`parent_run_id`. Dashed arrows are
-dependencies on the two enumerations. `RunResult.steps` holds either `TraceStep` (pipeline engine
-and conversations) or `ChainStepTrace` (prompt-chain and routing runners).
+**Figure 3.** UML class diagram of the data the app stores and exchanges (`backend/app/schemas.py`).
 
-### c.i Class diagram: pipeline engine
+An **agent configuration** is the design being tested: a set of nodes (agents, routers,
+controllers, evaluators, aggregators), each with its own model settings and role prompt, arranged
+in layers. An **end-to-end run** (`BatchRun`) evaluates one configuration on a fixed sample of a
+benchmark's questions, optionally several times (passes). It holds one item per question, each item
+holds one attempt per pass, and each attempt points to the **run result** for that answer: the
+answer itself, whether it was right, its score, cost and time, and the full trace of every model and
+tool call that produced it.
 
-Runtime classes that execute a run through the pipeline engine (`runners/`, `benchmarks/fab_tools.py`, `llm.py`).
-Python modules made of functions are shown as `<<utility>>` classes, the UML stereotype for a
-class with only static operations.
+Two design decisions are visible in the diagram. First, both the end-to-end run and each result
+keep their own copy of the configuration (composition, filled diamond), so editing a
+configuration later never changes what an old result says it ran with. Second, results are tagged
+with who ran them and on which machine (`ran_by`, `machine`), and deleting a run only adds a
+**deletion mark**; the run itself is kept and can be restored.
+
+**Notation.** Attributes are `+name: type`, with `[0..*]` for collections. A filled diamond is
+composition (the part is stored inside the whole); a plain arrow is a reference by id, read along
+its role name; the dashed arrow is a dependency on the enumeration.
+
+### c.i Class diagram: execution engine
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "fontSize": "13px", "primaryColor": "#ffffff", "primaryBorderColor": "#1b2540", "primaryTextColor": "#1b2540", "lineColor": "#475069", "secondaryColor": "#eef2f8", "tertiaryColor": "#f5f8fd"}}}%%
@@ -275,331 +244,351 @@ classDiagram
     class PipelineRun {
         -config: AgentConfiguration
         -task: Task
-        -meter: RunMeter
-        -tools: ToolSpec[0..*]
-        -fab: FabToolbox
         +run() Output
-        +run_producer(node, inputs, notes_only) Output
+        +run_agents_layer(index, inputs) Output[0..*]
         +run_router(node, agents, inputs) ConfigurationNode
         +run_controller(node, agents, inputs) dict
+        +run_producer(node, inputs) Output
         +run_evaluator(node, candidate) Output
         +vote(outputs) Output
-        +spec_for(node) ModelSpec
     }
     class Output {
         +node: ConfigurationNode
         +text: str
         +round: int
-        +revise(prev, feedback) Output
-    }
-    class ModelSpec {
-        +provider: str
-        +model: str
-        +temperature: float
-        +max_tokens: int
-        +system_prompt: str
     }
     class FabToolbox {
         +names: str[1..*]
-        +docs: dict
         +execute(name, args) str
-        +parse_html_page(url, key) str
         +retrieve(prompt, ranges) str
-        +take_cost() float
+    }
+    class Grading {
+        <<utility>>
+        +score_task_output(task, answer) ScoredOutput
+        +grade_fab(question, answer, rubric) dict
+    }
+    class HalfDuplexAgent {
+        <<external>>
+        +generate_next_message(message, state)
+    }
+    class ConfigAgent {
+        +generate_next_message(message, state) AssistantMessage
+    }
+    class ConversationAgent {
+        -agents: TurnSpec[1..*]
+        -router: TurnSpec
+        +respond(messages, tools) Reply
+        +tool_result(call_id, content) void
     }
     class LLM {
         <<utility>>
         +complete(provider, model, system, user, tools) LLMResult
         +chat_turn(provider, model, system, messages, tools) TurnResult
     }
+    class OpenAIResponses {
+        <<utility>>
+        +tool_loop(model, system, user, tools) LLMResult
+        +chat_turn(model, system, messages, tools) TurnResult
+    }
     class LLMResult {
         +text: str
         +prompt_tokens: int
         +completion_tokens: int
-        +cache_read_tokens: int
         +cost_usd: float
-        +calls: int
         +cut_off: bool
     }
-    class ToolCallRecord {
-        +name: str
-        +arguments: dict
-        +result: str
-    }
-    class ToolSpec {
-        +name: str
-        +description: str
-        +parameters: dict
-    }
     class RunMeter {
         +cost_usd: float
         +llm_calls: int
-        +max_calls: int
-        +max_cost_usd: float
-        +before_call() void
-        +add_cost(usd) void
-    }
-
-    Dispatch ..> PipelineRun : «create»
-    PipelineRun ..> Output : «create»
-    PipelineRun ..> ModelSpec
-    PipelineRun "1" --> "1" RunMeter : meter
-    PipelineRun "1" *-- "0..1" FabToolbox : fab
-    PipelineRun "1" o-- "0..*" ToolSpec : tools
-    PipelineRun ..> LLM
-    FabToolbox ..> LLM : retrieval reads
-    LLM ..> LLMResult : «create»
-    LLMResult "1" *-- "0..*" ToolCallRecord : tool_calls
-```
-
-### c.i Class diagram: conversations and budgets
-
-The τ-bench conversation agent and the classes that enforce spending limits.
-
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "fontSize": "13px", "primaryColor": "#ffffff", "primaryBorderColor": "#1b2540", "primaryTextColor": "#1b2540", "lineColor": "#475069", "secondaryColor": "#eef2f8", "tertiaryColor": "#f5f8fd"}}}%%
-classDiagram
-    direction TB
-    class Dispatch {
-        <<utility>>
-        +execute(config, task, mode, meter) RunResult
-    }
-    class ConversationAgent {
-        -agents: TurnSpec[1..*]
-        -router: TurnSpec
-        -chain: bool
-        -notes: str
-        +respond(messages, tools) Reply
-        +tool_result(call_id, content) void
-    }
-    class TurnSpec {
-        +provider: str
-        +model: str
-        +role: str
-        +instructions: str
-    }
-    class Trace {
-        +steps: TraceStep[0..*]
-        +record(step) TraceStep
-        +tool_result(call_id, content) void
-    }
-    class LLM {
-        <<utility>>
-        +chat_turn(provider, model, system, messages, tools, trailer) TurnResult
-    }
-    class RunMeter {
-        +cost_usd: float
-        +llm_calls: int
-        +max_calls: int
         +max_cost_usd: float
         +before_call() void
         +add_cost(usd) void
     }
     class SpendGuard {
         <<utility>>
-        +status() dict
         +begin_run() void
-        +end_run(cost_usd, ok) void
         +record_spend(cost_usd) void
-    }
-    class SpendState {
-        +day: str
-        +spend_usd: float
-        +run_count: int
+        +status() dict
     }
 
-    Dispatch ..> ConversationAgent : «create»
-    ConversationAgent "1" *-- "1..*" TurnSpec : agents
-    ConversationAgent "1" *-- "1" Trace : trace
-    ConversationAgent "1" --> "1" RunMeter : meter
+    Dispatch ..> PipelineRun : «create» FinQA, FAB
+    Dispatch ..> ConfigAgent : «create» τ, τ²
+    PipelineRun ..> Output : «create»
+    PipelineRun "1" *-- "0..1" FabToolbox : fab
+    PipelineRun ..> Grading
+    ConfigAgent --|> HalfDuplexAgent
+    ConfigAgent "1" --> "1" ConversationAgent : agent
+    PipelineRun ..> LLM
     ConversationAgent ..> LLM
+    FabToolbox ..> LLM : reads filings
+    LLM ..> OpenAIResponses : OpenAI reasoning models
+    LLM ..> LLMResult : «create»
+    PipelineRun "1" --> "1" RunMeter : meter
+    ConversationAgent "1" --> "1" RunMeter : meter
     RunMeter ..> SpendGuard : daily cap
-    SpendGuard "1" *-- "1" SpendState : state
 ```
 
-**Notation.** `-` marks private and `+` public members; operations are written
-`name(parameters) ReturnType`. Dashed arrows are dependencies, with `«create»` where one class
-instantiates the other. A filled diamond is composition (the toolbox, trace and turn specs live
-and die with their run); a hollow diamond is shared aggregation (tool specifications are shared
-definitions, not owned by one run); a plain arrow is an association held as a field.
+**Figure 4.** UML class diagram of the classes that execute a run (`runners/`, `benchmarks/`,
+`llm.py`, `openai_responses.py`, `spend_guard.py`). Python modules made only of functions are shown
+as `<<utility>>` classes.
 
-The frontend is written as React function components and hooks, not classes, so it has no class
-diagram; its structure is shown in Figure 1 and listed in `docs/feature-inventory.md`.
+`Dispatch` is the single entry point for every run. It looks at the benchmark: FinQA and FAB
+questions go to the **pipeline engine** (`PipelineRun`), which walks the configuration layer by
+layer and calls each node in turn; FAB runs also get a `FabToolbox` of SEC research tools. The
+τ-benchmarks are conversations, so the benchmark package drives the loop and our `ConfigAgent`
+plugs into it: it extends the package's own `HalfDuplexAgent` class and hands every turn to a
+`ConversationAgent`, which applies the configuration (one agent, a router, or note-writing stages)
+to that turn.
 
-### c.ii Sequence diagram: an end-to-end run with the budget pause
+Every model call, from any runner, goes through the `LLM` gateway, which returns an `LLMResult`
+with the answer, token counts, cost and whether the answer was cut off. OpenAI's reasoning models
+need a different API for tool use, so the gateway routes them through `OpenAIResponses`; nothing
+above the gateway knows the difference. Each run carries a `RunMeter`, checked before every call,
+which stops the run at its cost cap and reports spending to the `SpendGuard` for the daily cap.
+Grading is kept apart from running, so a FinQA answer is scored the same way whatever architecture
+produced it.
+
+**Notation.** `-` is private, `+` public; operations are `name(parameters) ReturnType`. A hollow
+triangle is generalisation (inheritance); `<<external>>` marks a class from the τ²-bench package.
+Dashed arrows are dependencies, with `«create»` where one class instantiates another; a filled
+diamond is composition; a plain arrow is an association held as a field.
+
+### c.ii Activity diagram: how any agent architecture runs
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "fontSize": "13px", "primaryColor": "#eef2f8", "primaryBorderColor": "#1b2540", "primaryTextColor": "#1b2540", "lineColor": "#475069", "actorBkg": "#eef2f8", "actorBorder": "#1b2540", "noteBkgColor": "#fff8e1", "noteBorderColor": "#d9b44a"}}}%%
-sequenceDiagram
-    autonumber
-    actor U as Team member
-    participant FE as :ConfigRunPanel
-    participant API as :REST API
-    participant B as :BatchRunner
-    participant SG as :SpendGuard
-    participant W as :Worker
-    participant D as :Dispatch
-    participant FS as :FileStore
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "fontSize": "13px", "primaryColor": "#eef2f8", "primaryBorderColor": "#1b2540", "primaryTextColor": "#1b2540", "lineColor": "#475069"}}}%%
+flowchart TD
+    S@{ shape: sm-circ }
+    K@{ shape: rounded, label: "Check every agent's provider has an API key" }
+    REJ@{ shape: rounded, label: "Reject the run, nothing spent" }
+    X1@{ shape: fr-circ }
+    L@{ shape: rounded, label: "Take the next layer" }
+    T@{ shape: diam, label: " " }
+    R1@{ shape: rounded, label: "Router picks one agent" }
+    R2@{ shape: rounded, label: "Chosen agent answers" }
+    C1@{ shape: rounded, label: "Controller splits the task" }
+    F1@{ shape: fork }
+    W1@{ shape: rounded, label: "Worker 1 answers its part" }
+    W2@{ shape: rounded, label: "Worker n answers its part" }
+    J1@{ shape: fork }
+    Q@{ shape: rounded, label: "Agents answer in order, each building on the last" }
+    A@{ shape: rounded, label: "Aggregator combines the answers so far" }
+    M1@{ shape: diam, label: " " }
+    EV@{ shape: rounded, label: "Evaluator reviews, agent revises" }
+    M2@{ shape: diam, label: " " }
+    N@{ shape: diam, label: " " }
+    V@{ shape: rounded, label: "Majority vote" }
+    G@{ shape: rounded, label: "Grade the final answer with the benchmark's grader" }
+    E@{ shape: fr-circ }
 
-    U->>FE: start end-to-end run(benchmark, size, passes, cap)
-    FE->>+API: POST /api/batches
-    API->>+B: start(request)
-    B->>SG: begin_batch()
-    B->>FS: save(batch [running])
-    B-->>-API: BatchRun
-    API-->>-FE: 200 BatchRun
-    loop each question, on the worker pool
-        B->>+W: next question
-        W->>+D: execute(config, task, meter)
-        D-->>-W: RunResult (graded)
-        W->>FS: append(run), save(batch)
-        W->>SG: record_spend(cost)
-        W-->>-B: done
-        opt projected cost exceeds cap
-            B->>FS: save(batch [paused])
-        end
-    end
-    loop every 1.5 s while running
-        FE->>API: GET /api/batches/{id}
-        API-->>FE: progress, projected cost
-    end
-    alt paused for budget
-        U->>FE: Continue
-        FE->>API: POST /api/batches/{id}/continue
-        API->>B: resume(cap = 2 x projection)
-    else run cap or daily budget reached
-        B->>FS: save(batch [stopped])
-    else every question done
-        B->>FS: save(batch [completed])
-    end
+    S --> K
+    K -->|"[a key is missing]"| REJ --> X1
+    K -->|"[all keys set]"| L --> T
+    T -->|"[agents, router before them]"| R1 --> R2 --> M1
+    T -->|"[agents, controller before them]"| C1 --> F1
+    F1 --> W1 --> J1
+    F1 --> W2 --> J1
+    J1 --> M1
+    T -->|"[agents, no orchestrator]"| Q --> M1
+    T -->|"[aggregation layer]"| A --> M1
+    M1 -->|"[evaluator in layer]"| EV --> M2
+    M1 -->|"[no evaluator]"| M2
+    M2 -->|"[more layers]"| L
+    M2 -->|"[last layer]"| N
+    N -->|"[one answer]"| G
+    N -->|"[several answers]"| V --> G
+    G --> E
+    classDef bar fill:#1b2540,stroke:#1b2540
+    class F1,J1 bar
 ```
 
-### c.ii Sequence diagram: one FAB question in the pipeline engine
+**Figure 5.** UML activity diagram of `PipelineRun.run()`. Every agent architecture the app tests
+is a path through this one activity.
+
+The app does not have separate code for each agent architecture. A configuration is a list of
+layers, and the pipeline engine runs them in order. For each layer it decides how the agents in it
+work together from what the configuration contains: if a router sits before them, the router picks
+one specialist; if a controller sits before them, it splits the task and the workers answer their
+parts in parallel (the fork and join bars); otherwise the agents form a chain, each building on the
+previous one's answer. An aggregation layer combines the answers so far, and an evaluator in any
+layer can send an answer back for revision.
+
+The architectures we compare are therefore just different paths: a **single agent** is one chain
+step; a **prompt chain** is several; **routing** takes the router branch; **orchestrator and
+workers** takes the fork; **evaluator–optimizer** adds the review loop; and parallel agents with no
+aggregator end in a **majority vote**. Because every path ends at the same grader and every model
+call passes the same budget check, differences in the results come from the architecture, not from
+differences in the harness. A configuration that cannot run (a missing API key) is rejected before
+any money is spent.
+
+**Notation.** UML activity notation: the small filled circle is the initial node, the bullseye an
+activity final node, rounded boxes are actions, diamonds are decision and merge nodes with guards in
+square brackets, and the black bars are fork and join (the branches between them run concurrently).
+
+### c.ii Sequence diagram: one FinQA question
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "fontSize": "13px", "primaryColor": "#eef2f8", "primaryBorderColor": "#1b2540", "primaryTextColor": "#1b2540", "lineColor": "#475069", "actorBkg": "#eef2f8", "actorBorder": "#1b2540", "noteBkgColor": "#fff8e1", "noteBorderColor": "#d9b44a"}}}%%
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Arial, Helvetica, sans-serif", "fontSize": "15px", "primaryColor": "#ffffff", "primaryBorderColor": "#222222", "primaryTextColor": "#111111", "lineColor": "#222222", "textColor": "#111111", "actorBkg": "#ffffff", "actorBorder": "#222222", "actorTextColor": "#111111", "actorLineColor": "#666666", "signalColor": "#222222", "signalTextColor": "#111111", "labelBoxBkgColor": "#f3f3f3", "labelBoxBorderColor": "#222222", "labelTextColor": "#111111", "loopTextColor": "#111111", "noteBkgColor": "#f3f3f3", "noteBorderColor": "#222222", "noteTextColor": "#111111", "activationBkgColor": "#f3f3f3", "activationBorderColor": "#222222"}}}%%
 sequenceDiagram
     autonumber
     participant D as :Dispatch
     participant P as :PipelineRun
     participant L as :LLM
     participant M as :RunMeter
-    participant C as Claude API
+    participant X as Model provider
+    participant G as :Grading
+
+    D->>+P: run(config, task)
+    loop each agent step in the configuration
+        P->>+L: complete(role prompt, question, table, earlier answers)
+        L->>M: before_call()
+        L->>+X: request
+        X-->>-L: reasoning and answer
+        L-->>-P: LLMResult(text, tokens, cost)
+    end
+    P->>+G: score_task_output(task, final answer)
+    G->>G: match the number, units and percent
+    G->>G: run the program, compare with the gold one
+    G-->>-P: correct or not, reasoning comparison
+    P-->>-D: RunResult (answer, trace, evaluation)
+```
+
+**Figure 6.** UML sequence diagram of one FinQA question.
+
+FinQA questions are single-shot: the agent gets a question, a passage from a company's annual
+report and a financial table, and must compute one number. The pipeline engine walks the
+configuration's path (Figure 5), so this loop runs once for a single agent and several times for a
+chain or a team; each step sends the question, the table and the earlier agents' work to the model.
+The run meter is checked before every model call.
+
+Grading is automatic and does not use a model. The grader reads the number from the final answer,
+reconciles units and percentages with the expected answer, and accepts any of the answers the
+dataset itself gives. It also runs the agent's calculation as a FinQA program and compares it with
+the dataset's reference program, so a result shows not only whether the agent was right but
+whether it reasoned the right way.
+
+### c.ii Sequence diagram: one FAB question
+
+```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Arial, Helvetica, sans-serif", "fontSize": "15px", "primaryColor": "#ffffff", "primaryBorderColor": "#222222", "primaryTextColor": "#111111", "lineColor": "#222222", "textColor": "#111111", "actorBkg": "#ffffff", "actorBorder": "#222222", "actorTextColor": "#111111", "actorLineColor": "#666666", "signalColor": "#222222", "signalTextColor": "#111111", "labelBoxBkgColor": "#f3f3f3", "labelBoxBorderColor": "#222222", "labelTextColor": "#111111", "loopTextColor": "#111111", "noteBkgColor": "#f3f3f3", "noteBorderColor": "#222222", "noteTextColor": "#111111", "activationBkgColor": "#f3f3f3", "activationBorderColor": "#222222"}}}%%
+sequenceDiagram
+    autonumber
+    participant D as :Dispatch
+    participant P as :PipelineRun
+    participant L as :LLM
+    participant X as Model provider
     participant T as :FabToolbox
     participant S as SEC EDGAR
-    participant G as :FabGrading
+    participant G as :Grading
 
-    D->>+P: run()
-    P->>+L: complete(system, task, tools, max 16 rounds)
-    loop until the model answers or the step limit
-        L->>M: before_call()
-        L->>+C: messages (history cached)
-        C-->>-L: tool_use(name, args)
-        L->>+T: execute(name, args)
-        alt edgar_search or parse_html_page
-            T->>+S: search / fetch filing (disk cache first)
-            S-->>-T: results / HTML
-        else retrieve_information
-            T->>+C: read relevant passages of a saved filing
-            C-->>-T: extracted figures
+    D->>+P: run(config, task)
+    P->>+L: complete(system, question, research tools)
+    loop until the model answers or reaches the round limit
+        L->>+X: request (earlier rounds cached)
+        X-->>-L: tool call(name, arguments)
+        L->>+T: execute(name, arguments)
+        alt search or read a filing
+            T->>+S: search / fetch filing (local cache first)
+            S-->>-T: results / filing text
+        else retrieve figures from a saved filing
+            T->>+X: read the relevant passages
+            X-->>-T: extracted figures
         end
         T-->>-L: tool result
     end
-    Note over L,C: last round: "write your final answer now", no tools offered
-    L->>+C: final request
-    C-->>-L: final answer
+    Note over L,X: last round: "write your final answer now", no tools offered
+    L->>+X: final request
+    X-->>-L: final answer
     L-->>-P: LLMResult(text, tokens, cost, cut_off)
-    P->>+G: grade(question, answer, rubric)
-    G->>+C: judge every criterion
-    C-->>-G: verdicts (pass/fail, reason)
-    G-->>-P: Partial Credit, All-Pass
+    P->>+G: grade_fab(question, answer, rubric)
+    G->>+X: judge each rubric criterion
+    X-->>-G: pass or fail, with a reason
+    G-->>-P: partial credit, all criteria passed
     P-->>-D: RunResult (trace, evaluation)
 ```
 
-### c.ii Sequence diagram: one τ²-bench customer-service turn (prompt chain)
+**Figure 7.** UML sequence diagram of one FAB (Finance Agent Benchmark) question, shown for a
+single agent; with more agents, each research step repeats this tool loop.
+
+FAB questions are open research tasks, such as comparing figures across a company's filings, so the
+agent is given tools rather than a table. The model decides which tool to call; the toolbox
+searches SEC EDGAR, downloads and caches filings, and can ask a model to pull specific figures out
+of a long filing. The loop repeats until the model writes an answer. Before the final round the
+engine tells the model to answer now and stops offering tools, so a run never ends without an
+answer, and an answer that hit the output limit is flagged as cut off. OpenAI reasoning models are
+reached through the Responses API inside the gateway; the sequence is the same.
+
+FAB answers are long prose, so they are graded by an LLM judge against the benchmark's rubric:
+each criterion is judged pass or fail with a reason. A result reports both partial credit (the
+share of criteria met) and whether all of them were met.
+
+### c.ii Sequence diagram: one τ-bench / τ²-bench conversation
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "fontSize": "13px", "primaryColor": "#eef2f8", "primaryBorderColor": "#1b2540", "primaryTextColor": "#1b2540", "lineColor": "#475069", "actorBkg": "#eef2f8", "actorBorder": "#1b2540", "noteBkgColor": "#fff8e1", "noteBorderColor": "#d9b44a"}}}%%
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Arial, Helvetica, sans-serif", "fontSize": "15px", "primaryColor": "#ffffff", "primaryBorderColor": "#222222", "primaryTextColor": "#111111", "lineColor": "#222222", "textColor": "#111111", "actorBkg": "#ffffff", "actorBorder": "#222222", "actorTextColor": "#111111", "actorLineColor": "#666666", "signalColor": "#222222", "signalTextColor": "#111111", "labelBoxBkgColor": "#f3f3f3", "labelBoxBorderColor": "#222222", "labelTextColor": "#111111", "loopTextColor": "#111111", "noteBkgColor": "#f3f3f3", "noteBorderColor": "#222222", "noteTextColor": "#111111", "activationBkgColor": "#f3f3f3", "activationBorderColor": "#222222"}}}%%
 sequenceDiagram
     autonumber
-    participant Cu as Simulated customer
+    participant R as :τ² adapter
     participant E as τ² environment
-    participant A as :ConversationAgent
+    participant Cu as Simulated customer
+    participant A as :ConfigAgent
+    participant C as :ConversationAgent
     participant L as :LLM
 
-    Cu->>E: customer message
-    E->>+A: respond(messages, tools)
-    opt the customer said something new
-        loop each note-writing stage
-            A->>+L: chat_turn(policy + transcript)
-            L-->>-A: notes
+    R->>+E: run(task, agent = ConfigAgent)
+    E->>Cu: hidden goal (e.g. return two items)
+    loop until the customer ends the chat or the turn limit
+        Cu->>E: customer message
+        E->>+A: generate_next_message(message)
+        A->>+C: respond(messages, store tools)
+        opt router or note-writing stages in the configuration
+            C->>L: chat_turn(policy, transcript)
+            L-->>C: chosen agent or notes
+        end
+        C->>+L: chat_turn(policy, messages, tools, notes)
+        L-->>-C: text or tool calls
+        C-->>-A: Reply
+        A-->>-E: assistant message
+        alt tool calls
+            E->>E: run the tools on the store database
+        else text
+            E->>Cu: agent's reply
         end
     end
-    A->>+L: chat_turn(policy, messages, tools, trailer = notes)
-    L-->>-A: text or tool calls
-    alt tool calls
-        A-->>E: tool calls
-        E->>E: run tools on the store database
-    else text
-        A-->>E: reply
-        E->>Cu: agent message
-    end
-    deactivate A
-    Note over E: after the last turn: official grading<br/>(database end state, required outputs, assertions)
+    E->>E: grade: final database state, required outputs
+    E-->>-R: reward, transcript
 ```
 
-### c.ii Sequence diagram: comparing two runs in the Lab
+**Figure 8.** UML sequence diagram of one τ²-bench retail conversation. τ-bench runs the same loop
+through its own package.
+
+The τ-benchmarks test customer service. The official benchmark package runs the conversation: it
+gives a simulated customer (another LLM) a hidden goal, such as returning two items, and passes
+each customer message to our agent. Our `ConfigAgent` adapts the package's agent interface to the
+app's `ConversationAgent`, which applies the configuration to every turn: a router can first pick
+which specialist answers, or earlier stages can write notes for the final agent.
+
+On each turn the agent either replies to the customer or calls the store's tools (look up an order,
+issue a refund); tool calls run against the store's database and the results come back on the next
+turn. When the conversation ends, the package grades it by checking that the database ended in the
+right state and that the agent said what it had to. Grading is the benchmark's own, so our scores
+are comparable with published τ-bench results.
+
+### c.ii State machine: an end-to-end run
 
 ```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "fontSize": "13px", "primaryColor": "#eef2f8", "primaryBorderColor": "#1b2540", "primaryTextColor": "#1b2540", "lineColor": "#475069", "actorBkg": "#eef2f8", "actorBorder": "#1b2540", "noteBkgColor": "#fff8e1", "noteBorderColor": "#d9b44a"}}}%%
-sequenceDiagram
-    autonumber
-    actor U as Team member
-    participant Lab as :LabView
-    participant API as :REST API
-    participant LB as :Lab
-    participant FS as :FileStore
-
-    U->>+Lab: open Lab on a task
-    Lab->>+API: GET /api/lab/problems, /api/lab/runs
-    API->>+LB: problems(), runs(benchmark)
-    LB->>FS: read all batches
-    LB-->>-API: problems, runs
-    API-->>-Lab: 200
-    U->>Lab: choose before and after runs
-    Lab->>+API: GET /api/lab/diff?a&b
-    API->>+LB: diff(a, b)
-    LB->>LB: shared questions, accuracy and cost change, significance, fixed and broke
-    LB-->>-API: takeaway, verdict, changes
-    API-->>-Lab: 200
-    Lab->>+API: GET /api/lab/steadiness?batch=b
-    API->>+LB: steadiness(b)
-    LB->>LB: pool runs with the same setup key
-    LB-->>-API: pass^3, right every time / sometimes / never
-    API-->>-Lab: 200
-    Lab-->>-U: verdict and evidence
-```
-
-**Notation (all sequence diagrams).** Lifelines are named `:Class` for objects and plainly for
-external systems; `actor` is a human role. Solid arrows with filled heads are synchronous calls,
-dashed arrows are replies, and activation bars show when a lifeline is executing. `loop`, `alt`
-and `opt` are UML combined fragments; numbers give the message order.
-
-### c.ii State machine: end-to-end run (`BatchRun.status`)
-
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "fontSize": "13px", "primaryColor": "#eef2f8", "primaryBorderColor": "#1b2540", "primaryTextColor": "#1b2540", "lineColor": "#475069"}}}%%
+%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Arial, Helvetica, sans-serif", "fontSize": "15px", "primaryColor": "#ffffff", "primaryBorderColor": "#222222", "primaryTextColor": "#111111", "lineColor": "#222222", "textColor": "#111111", "transitionColor": "#222222", "transitionLabelColor": "#111111", "stateLabelColor": "#111111", "compositeBackground": "#f3f3f3", "noteBkgColor": "#f3f3f3", "noteBorderColor": "#222222", "noteTextColor": "#111111", "secondaryColor": "#f3f3f3", "tertiaryColor": "#ffffff"}}}%%
 stateDiagram-v2
     direction LR
-    [*] --> running : start [confirm]
+    [*] --> running : start [confirmed]
     running --> paused : budget check [projected cost exceeds cap]
     paused --> running : continue / cap = 2 x projection
     paused --> cancelled : stop
     running --> completed : question finished [none left]
-    running --> stopped : question finished [run cap or daily cap reached]
+    running --> stopped : question finished [cap reached, or first 3 failed the same way]
     running --> cancelled : stop
     running --> failed : error
-    running --> interrupted : server start [batch still running]
+    running --> interrupted : server start [run was still running]
     completed --> [*]
     stopped --> [*]
     cancelled --> [*]
@@ -607,44 +596,33 @@ stateDiagram-v2
     interrupted --> [*]
 ```
 
-### c.ii State machine: one question in an end-to-end run (`BatchItem.status`)
+**Figure 9.** UML state machine of an end-to-end run (`BatchRun.status`).
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "fontSize": "13px", "primaryColor": "#eef2f8", "primaryBorderColor": "#1b2540", "primaryTextColor": "#1b2540", "lineColor": "#475069"}}}%%
-stateDiagram-v2
-    direction LR
-    [*] --> pending
-    pending --> running : picked by a worker
-    pending --> skipped : run ended [not started]
-    running --> running : pass finished [passes left]
-    running --> passed : last pass finished [passed every pass]
-    running --> failed : last pass finished [failed every pass]
-    running --> mixed : last pass finished [passed some, failed some]
-    running --> unscored : last pass finished [no automatic grade]
-    running --> error : runner error
-    passed --> [*]
-    failed --> [*]
-    mixed --> [*]
-    unscored --> [*]
-    error --> [*]
-    skipped --> [*]
-```
+An end-to-end run answers every sampled question, once per pass, on a pool of workers, and saves
+its progress to disk after each question. After each question it projects the final cost from the
+questions done so far. If the projection would go over the run's cap it **pauses** rather than
+spending the money; a team member can continue (which raises the cap to twice the projection) or
+stop it.
 
-**Notation.** Transitions are labelled `event [guard] / effect`, as in UML state machines. The filled
-circle is the initial pseudostate and the bullseye the final state.
+A run **completes** when every question is done. It is **stopped** early if it reaches its own cap
+or the daily cap, or if the first three questions all fail with the same error, which means the
+setup cannot run (for example, a model that rejects the request) and further questions would only
+repeat the failure. If the server restarts mid-run, the run is marked **interrupted**, and its
+finished questions stay readable.
 
-### c.iii Entity-relationship diagram
+**Notation.** Transitions are labelled `event [guard] / effect`. The filled circle is the initial
+pseudostate and the bullseye the final state.
 
-The app has no database server. Entities are stored as JSON and JSON Lines files under
-`backend/data/`, and configurations and agent presets in the browser's localStorage, so this is the
-**logical data model**. Where each entity is stored is listed in the table after the diagram.
+### c.iii Entity-relationship diagram (logical data model)
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"fontFamily": "Helvetica Neue, Helvetica, Arial, sans-serif", "fontSize": "13px", "primaryColor": "#ffffff", "primaryBorderColor": "#1b2540", "primaryTextColor": "#1b2540", "lineColor": "#475069", "tertiaryColor": "#f5f8fd"}}}%%
 erDiagram
+    PERSON ||--o{ BATCH_RUN : ran
+    PERSON ||--o{ RUN_RESULT : ran
+    PERSON ||--o{ DELETION_MARK : "deleted"
     CONFIGURATION ||--|{ CONFIG_NODE : contains
     CONFIGURATION ||--o{ BATCH_RUN : "evaluated by"
-    CONFIGURATION ||--o| HIDDEN_CONFIG : "hidden by"
     BENCHMARK ||--|{ TASK : contains
     BENCHMARK ||--o{ BATCH_RUN : "sampled by"
     BATCH_RUN ||--|{ BATCH_ITEM : contains
@@ -652,31 +630,27 @@ erDiagram
     BATCH_ITEM ||--o{ ATTEMPT : "one per pass"
     ATTEMPT |o--o| RUN_RESULT : "recorded as"
     TASK ||--o{ RUN_RESULT : "answered in"
-    CONFIGURATION ||--o{ RUN_RESULT : "snapshot used by"
     RUN_RESULT ||--o{ TRACE_STEP : contains
-    RUN_RESULT |o--o{ RUN_RESULT : "rerun of"
+    BATCH_RUN |o--o| DELETION_MARK : "marked by"
+    RUN_RESULT |o--o| DELETION_MARK : "marked by"
 
+    PERSON {
+        string name PK "folder under shared-runs"
+    }
     CONFIGURATION {
         string id PK
         string name
         string architecture
         json layers
-        json edges
     }
     CONFIG_NODE {
         string configuration_id PK, FK
         string id PK
         string type
-        string layer_id
         json model_settings
-        json prompt_step
-    }
-    HIDDEN_CONFIG {
-        string configuration_id PK, FK
     }
     BENCHMARK {
-        string id PK "finqa, tau-retail, tau2-retail, fab"
-        string version
+        string id PK "finqa, fab, tau-retail, tau2-retail"
     }
     TASK {
         string benchmark_id PK, FK
@@ -687,84 +661,94 @@ erDiagram
     }
     BATCH_RUN {
         string id PK
+        string ran_by FK
         string configuration_id FK
         string benchmark_id FK
         json configuration "snapshot"
-        int size
         int passes
         float budget_usd
         string status
-        string purpose "evaluation or top-up"
+        string machine
     }
     BATCH_ITEM {
         string batch_id PK, FK
         int item_index PK
         string task_id FK
         string status
-        int passes_passed
     }
     ATTEMPT {
         string batch_id PK, FK
         int item_index PK, FK
         int pass_index PK
         string run_id FK
-        string status
         float score
         float cost_usd
     }
     RUN_RESULT {
         string id PK
+        string ran_by FK
         string task_id FK
-        string configuration_id FK
-        string parent_run_id FK
         json configuration "snapshot"
         string answer
         boolean success
         float score
         float cost_usd
-        float latency_sec
         json evaluation
     }
     TRACE_STEP {
         string run_id PK, FK
         int step_index PK
-        string node_id
         string kind
         int prompt_tokens
-        int cached_tokens
         float cost_usd
+    }
+    DELETION_MARK {
+        string run_id PK, FK
+        string deleted_by FK
+        string deleted_at
     }
 ```
 
-**Notation.** Crow's foot: `||` exactly one, `|o` zero or one, `|{` one or many, `o{` zero or many.
-Dependent entities (node, item, attempt, trace step) carry their parent's key in a composite
-primary key. `RUN_RESULT.parent_run_id` is an optional self-reference for reruns.
+**Figure 10.** Logical data model in crow's-foot notation.
+
+The app has no database server; this is the logical model of what it stores. Each **person** has a
+folder under `shared-runs/`, and every end-to-end run and single run they start is saved there,
+which is how each result records who ran it. Inside an end-to-end run, each sampled **task** becomes
+an item, each item has one attempt per pass, and each attempt is recorded as a **run result** with
+its full trace. Configurations and benchmarks are referenced by id, and a snapshot of the
+configuration is kept with every run.
+
+Deleting a run is a soft delete: it adds a **deletion mark** to the deleting person's own
+`deleted.json` and leaves the run untouched, so it can be restored. People only write to their own
+folder, so team members can pull each other's runs through git without conflicts.
 
 | Entity | Stored in |
 | --- | --- |
-| CONFIGURATION, CONFIG_NODE | browser localStorage (`massmutual-agent-configurations-v1`); a copy is embedded in every BATCH_RUN and RUN_RESULT |
-| BENCHMARK, TASK | `backend/data/finqa`, `tau2`, `fab`, and the τ-bench package |
-| BATCH_RUN, BATCH_ITEM, ATTEMPT | `backend/data/batches/<id>.json` |
-| RUN_RESULT, TRACE_STEP | `backend/data/batches/<id>.runs.jsonl` (end-to-end), `backend/data/runs/history.jsonl` (single runs) |
-| HIDDEN_CONFIG | `backend/data/overview_hidden.json` |
-| Not entities: daily spend, filing cache | `runs/spend.json` (one record per day), `cache/sec/<sha1>.txt` (filing text by URL hash) |
+| PERSON | a folder `shared-runs/<name>/`, named from `RUN_OWNER` in `backend/.env` |
+| BATCH_RUN, BATCH_ITEM, ATTEMPT | `shared-runs/<name>/batches/<id>.json` |
+| RUN_RESULT, TRACE_STEP | `shared-runs/<name>/batches/<id>.runs.jsonl` (end-to-end), `shared-runs/<name>/history.jsonl` (single runs) |
+| DELETION_MARK | `shared-runs/<name>/deleted.json` |
+| CONFIGURATION, CONFIG_NODE | browser localStorage; a snapshot inside every BATCH_RUN and RUN_RESULT |
+| BENCHMARK, TASK | `backend/data/finqa`, `fab`, `tau2`, and the τ-bench package |
+
+**Notation.** Crow's foot: `||` exactly one, `|o` zero or one, `|{` one or many, `o{` zero or many.
+Dependent entities carry their parent's key in a composite primary key. `DELETION_MARK.run_id`
+refers to either an end-to-end run or a single run.
 
 ### c.iv Design patterns
 
-| Pattern (GoF or architectural) | Where | Use |
+| Pattern | Where | Why we use it |
 | --- | --- | --- |
-| Strategy | `runners/dispatch.py` | The runner is chosen at run time from the benchmark and architecture (pipeline, prompt chain, routing, conversation); every runner returns the same `RunResult`, so results are comparable. |
-| Interpreter | `runners/pipeline.py` | A configuration is data (layers, nodes, edges); one engine interprets it, so every architecture runs on the same harness. |
-| Chain of Responsibility | prompt chains (`prompt_chain.py`, pipeline chains) | Each stage receives the previous stage's output, adds its part and passes it on. |
-| Adapter | `benchmarks/tau_retail.py`, `tau2_retail.py`, `conversation.py`; `llm.py` | Wraps the official τ-bench packages and three LLM provider SDKs behind one interface. |
-| Facade | `llm.complete`, `llm_turn.chat_turn`; `frontend/src/lib/api.ts` | One call hides provider differences, the tool loop, caching and cost; the UI reaches the backend through one module. |
-| Proxy (protection) | `RunMeter.before_call`, `spend_guard` | Every model call passes a budget check first, so a run stops before money past a cap is spent. |
-| Memento | configuration snapshot on every run | A run stores the exact configuration it ran with, so it can be re-run, cloned or compared after the original is edited. |
-| Template Method | `PipelineRun.run_producer` | Agents and aggregators share one prompt-building procedure; role, inputs and answer format vary by node. |
-| Registry | `datasets/registry.py`, `fab_tools._SPECS` | Benchmarks, tasks and tools are looked up by id. |
-| Repository | `batches.py`, `store.py`, `frontend/src/lib/configuration-storage.ts` | Load, save and list hide how runs and configurations are stored (JSON files, localStorage). |
+| Interpreter | `runners/pipeline.py` | A configuration is data (layers, nodes); one engine interprets it, so every architecture runs on the same harness (Figure 5). |
+| Strategy | `runners/dispatch.py` | The runner is chosen at run time from the benchmark; every runner returns the same `RunResult`, so results are comparable. |
+| Adapter | `ConfigAgent`, `tau_retail.py`; `llm.py`, `openai_responses.py` | Fits our agents into the official τ-bench packages, and three providers' APIs behind one call. |
+| Facade | `llm.complete`, `llm_turn.chat_turn`; `frontend/src/lib/api.ts` | One call hides provider differences, the tool loop, caching and cost; the UI reaches the server through one module. |
+| Proxy (protection) | `RunMeter.before_call`, `spend_guard` | Every model call passes a budget check first. |
+| Memento | configuration snapshot on every run | A run keeps the exact configuration it ran with, so it can be rerun or compared after the original changes. |
+| Chain of Responsibility | prompt chains | Each stage receives the previous stage's output, adds its part and passes it on. |
 | Producer–consumer | `batches.py` | Worker threads take questions from a shared queue; progress is saved after each. |
-| Builder | `use-configuration-builder.ts` with templates | A configuration is assembled step by step from a template, then saved. |
+| Repository | `batches.py`, `store.py`, `configuration-storage.ts` | Load, save and list hide how runs and configurations are stored. |
+| Soft delete (tombstone) | `trash.py` | Deleting records a mark instead of removing data, so any delete can be undone. |
 
 ---
 
@@ -772,20 +756,26 @@ primary key. `RUN_RESULT.parent_run_id` is an optional self-reference for reruns
 
 | Concern | Design |
 | --- | --- |
-| API keys | Provider keys live only in `backend/.env` (git-ignored). The backend makes every provider call; keys never reach the browser. `/api/health` reports only whether a key is set. |
-| Who can call the API | The backend accepts browser requests only from this machine's own origins (CORS limited to localhost and 127.0.0.1, any port). The app is designed to run locally and has no user accounts. |
-| Spending | Every run has a $ cap; the run projects its total and pauses before going over. There are per-question caps, a per-day cap (`DAILY_BUDGET_USD`, kept across restarts), a daily run count and a minimum gap between runs. Paid runs need an explicit `confirm` flag (on by default, `REQUIRE_CONFIRM`). |
-| Benchmark integrity | The task API strips ground-truth fields (FinQA program, steps, expected evidence, tables) before a task reaches the browser. FAB data is pinned to one commit and checked against a SHA-256 hash. |
-| Input validation | All request bodies are validated by Pydantic models (types and ranges, e.g. `passes` 1–10, `concurrency` 1–8). Unrunnable configurations are rejected before any model call. |
-| Tool safety (FAB) | Page fetching accepts only http(s) URLs; document keys are sanitised; downloads are size-limited (12 MB). The calculator parses the expression and evaluates only whitelisted arithmetic nodes, never code (`runners/tools.py`). SEC requests carry an identifying User-Agent, as SEC requires. |
-| Data on disk | Runs, spend and caches are plain files under `backend/data/` (git-ignored). No personal data is collected; τ-bench customers are synthetic. |
-| Known gaps | No authentication: anyone who can reach the backend port on the machine can start runs. localStorage is per browser and unencrypted (it holds no secrets). |
+| API keys | Provider keys live only in `backend/.env`, which git ignores. Every model call is made by the server; keys never reach the browser, and `/api/health` reports only whether a key is set. Run files shared through git contain no keys. |
+| Who can call the API | The app runs on each team member's own machine and has no user accounts. The server accepts browser requests only from localhost origins. |
+| Spending | Every run has a cost cap and pauses before it would pass it; there are also per-question caps, a daily cap kept across restarts, and a daily run limit. Paid runs need an explicit confirmation. A setup that fails the same way three times stops before spending more. |
+| Benchmark integrity | The task API removes answers and reference programs before a task reaches the browser. FAB data is pinned to one version and checked against a SHA-256 hash. |
+| Input validation | Every request body is validated by Pydantic models (types and ranges). Configurations that cannot run are rejected before any model call. |
+| Tool safety (FAB) | Page fetching accepts only http(s) URLs, downloads are size-limited, and the calculator evaluates only whitelisted arithmetic, never code. |
+| Shared runs | Each person writes only to their own folder; the server refuses to delete or restore someone else's run. Deletes are soft and reversible. |
+| Known gaps | No authentication: anyone who can reach the server's port on the machine can start runs. |
 
 ---
 
 ## e. User interface design
 
-The interface is built, so screenshots of the running app serve as the mockups. Pages: Overview,
-Lab, Benchmarks, Configurations, Configuration builder, Configuration detail with run panel,
-Agent prompts, Runs, Run detail, End-to-end run detail. Page-by-page features are in
-`docs/feature-inventory.md`; the style rules the UI follows are in `docs/style-guide.md`.
+The interface is built, so screenshots of the running app replace mockups. Suggested figures:
+
+1. **Overview**: headline results per benchmark and the "Runs by any metric" chart.
+2. **Configuration builder**: designing an architecture as layers of agents.
+3. **End-to-end run detail**: live progress, projected cost and per-question results.
+4. **Run detail**: the trace of every agent step and tool call for one answer.
+5. **Lab**: comparing two runs, with the trade-off chart and its Ideal zone.
+
+Page-by-page features are in `docs/feature-inventory.md`; the style rules the UI follows are in
+`docs/style-guide.md`.

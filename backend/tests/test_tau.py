@@ -137,6 +137,136 @@ class ConversationAgentTests(unittest.TestCase):
         self.assertNotEqual(speaker[0]["trailer"], speaker[1]["trailer"])
 
 
+def gpt_node(id_, name, type_="model", order=0, **meta):
+    return {"id": id_, "name": name, "type": type_, "layerId": "L", "order": order, "metadata": meta,
+            "modelSettings": {"provider": "openai", "model": "gpt-4o-mini"}}
+
+
+def verdict(v, feedback=""):
+    return text(json.dumps({"own_step": "check", "verdict": v, "feedback": feedback}))
+
+
+class MultiAgentTurnTests(unittest.TestCase):
+    """Parallel and evaluator setups run every node on τ-bench (they used to run only the
+    first agent, because the runner only knew routing and chains)."""
+
+    def run_turns(self, nodes, turns, wire, mode="pipeline", arch="custom"):
+        model = ScriptedModel(turns)
+        with mock.patch.object(conv, "chat_turn", model):
+            agent = ConversationAgent(config(arch, nodes), "policy", mode=mode, meter=spend_guard.RunMeter())
+            reply = agent.respond(wire, TOOLS)
+        return agent, reply, model
+
+    def test_evaluator_sends_a_wrong_action_back_before_it_runs(self):
+        nodes = [gpt_node("g", "Generator"), gpt_node("e", "Evaluator", "evaluator", 1)]
+        agent, reply, model = self.run_turns(
+            nodes,
+            [call("cancel_pending_order", order_id="#W1", reason="no longer needed"),
+             verdict("revise", "Confirm with the customer before cancelling."),
+             text("Before I cancel order #W1, can you confirm? (yes/no)"),
+             verdict("accept")],
+            [{"role": "user", "content": "Cancel order #W1"}],
+            mode="pipeline", arch="evaluator-optimizer",
+        )
+        self.assertEqual(reply.tool_calls, [])  # the cancel never reached the store
+        self.assertIn("confirm", reply.text)
+        kinds = [(s.kind, (s.decision or {}).get("verdict")) for s in agent.trace.steps]
+        self.assertEqual(kinds, [("agent", None), ("evaluator", "revise"), ("agent", None), ("evaluator", "accept")])
+        self.assertTrue(agent.trace.steps[0].decision["sent_back"])
+        self.assertIn("Confirm with the customer", model.calls[2]["trailer"])  # feedback reaches the generator
+        self.assertNotIn("tools", {k for k, v in model.calls[1].items() if v})  # the evaluator gets no tools
+        self.assertIn("work out the correct next step", model.calls[1]["system"])  # solve first
+
+    def test_read_only_lookups_skip_review(self):
+        nodes = [gpt_node("g", "Generator"), gpt_node("e", "Evaluator", "evaluator", 1)]
+        agent, reply, _ = self.run_turns(nodes, [call("get_order", order_id="#W1")],
+                                         [{"role": "user", "content": "Where is #W1?"}])
+        self.assertEqual([c.name for c in reply.tool_calls], ["get_order"])
+        self.assertEqual([s.kind for s in agent.trace.steps], ["agent"])
+        self.assertIs(agent.trace.pending["call_get_order"], reply.step)
+
+    def test_evaluator_stops_at_its_round_limit(self):
+        nodes = [gpt_node("g", "Generator"), gpt_node("e", "Evaluator", "evaluator", 1, maxRounds=2)]
+        agent, reply, _ = self.run_turns(
+            nodes, [text("Done."), verdict("revise", "x"), text("Done!"), verdict("revise", "y")],
+            [{"role": "user", "content": "hi"}])
+        self.assertEqual(reply.text, "Done!")
+        self.assertIn("max rounds", agent.trace.steps[-1].decision["note"])
+
+    def test_parallel_agents_propose_and_the_aggregator_picks(self):
+        nodes = [gpt_node("c", "Parallel Controller", "parallel-controller"),
+                 gpt_node("a", "Agent A", order=1), gpt_node("b", "Agent B", order=2),
+                 gpt_node("g", "Aggregator", "aggregator", 3)]
+        agent, reply, model = self.run_turns(
+            nodes,
+            [text(json.dumps({"assignments": {"a": "policy checks", "b": "order lookups"}})),
+             text("Sure, I'll cancel it now."),
+             call("find_user_id_by_name_zip", first_name="Ann", last_name="Lee", zip="12345"),
+             text(json.dumps({"choose": 2, "reason": "the policy says to identify the customer first"}))],
+            [{"role": "user", "content": "Cancel my order"}], arch="parallelization",
+        )
+        self.assertEqual([c.name for c in reply.tool_calls], ["find_user_id_by_name_zip"])
+        self.assertEqual(reply.step.node_id, "b")
+        self.assertEqual([s.kind for s in agent.trace.steps], ["controller", "agent", "agent", "aggregator"])
+        self.assertIn("policy checks", model.calls[1]["system"])  # each agent gets its focus
+        self.assertIn("order lookups", model.calls[2]["system"])
+        self.assertFalse(agent.trace.steps[1].decision["chosen"])
+        # Only the chosen proposal waits for the store's answer
+        self.assertEqual(set(agent.trace.pending), {"call_find_user_id_by_name_zip"})
+
+    def test_parallel_without_an_aggregator_takes_the_most_common_proposal(self):
+        nodes = [gpt_node("c", "Parallel Controller", "parallel-controller"),
+                 gpt_node("a", "A", order=1), gpt_node("b", "B", order=2), gpt_node("d", "D", order=3)]
+        _, reply, _ = self.run_turns(
+            nodes,
+            [text("{}"), text("Hello!"), call("get_order", order_id="#W1"), call("get_order", order_id="#W1")],
+            [{"role": "user", "content": "Where is #W1?"}])
+        self.assertEqual([c.name for c in reply.tool_calls], ["get_order"])
+
+    def test_router_runs_whatever_mode_the_page_sent(self):
+        nodes = [gpt_node("r", "Router", "router"), gpt_node("a", "Orders", order=1),
+                 gpt_node("b", "Returns", order=2)]
+        agent, _, _ = self.run_turns(nodes, [text('{"route": "b", "reason": "a return"}'), text("Let me help.")],
+                                     [{"role": "user", "content": "I want to return a watch"}], mode="pipeline")
+        self.assertEqual([(s.kind, s.node_id) for s in agent.trace.steps], [("router", "r"), ("agent", "b")])
+
+
+class OldRunRelabelTests(unittest.TestCase):
+    def batch(self, arch, nodes, mode="pipeline", runner=None, bench="tau2-retail"):
+        from app.schemas import BatchRun
+
+        return BatchRun(id="E2E-1", configuration_id="c", configuration_name="c", architecture=arch, mode=mode,
+                        benchmark_id=bench, size=1, budget_usd=1, concurrency=1, created_at="2026-12-01",
+                        configuration=config(arch, nodes), conversation_runner=runner)
+
+    def test_old_parallel_and_evaluator_tau_runs_count_as_single_agent(self):
+        from app.batches import relabel_single_agent
+
+        par = self.batch("parallelization", [gpt_node("c", "C", "parallel-controller"), gpt_node("a", "A", order=1),
+                                             gpt_node("b", "B", order=2), gpt_node("g", "G", "aggregator", 3)])
+        ev = self.batch("evaluator-optimizer", [gpt_node("g", "G"), gpt_node("e", "E", "evaluator", 1)])
+        for b in (par, ev):
+            relabel_single_agent(b)
+            self.assertEqual(b.architecture, "single-agent")
+            self.assertIn("first agent", b.architecture_note)
+        self.assertIn("evaluator", ev.architecture_note)
+
+    def test_runs_that_really_ran_keep_their_label(self):
+        from app.batches import relabel_single_agent
+
+        two = [gpt_node("a", "A"), gpt_node("b", "B", order=1)]
+        cases = [
+            self.batch("routing", [gpt_node("r", "R", "router"), *two], mode="routing"),
+            self.batch("prompt-chaining", two, mode="prompt-chain"),
+            self.batch("parallelization", [gpt_node("g", "G", "aggregator"), *two], runner=2),  # new runner
+            self.batch("evaluator-optimizer", [gpt_node("e", "E", "evaluator"), *two], bench="finqa"),
+        ]
+        for b in cases:
+            arch = b.architecture
+            relabel_single_agent(b)
+            self.assertEqual((b.architecture, b.architecture_note), (arch, None))
+
+
 class AnthropicWireTests(unittest.TestCase):
     """What llm_turn sends to Claude: cache markers and where a trailer goes."""
 
