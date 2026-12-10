@@ -76,7 +76,10 @@ AGGREGATOR_TASK = (
 )
 # Tools that only read: their calls skip review (they change nothing and cost a lookup)
 READ_ONLY_PREFIXES = ("get_", "find_", "list_", "calculate", "think")
-TOOL_RESULT_CHARS = 1500
+# Reviewers and aggregators see tool results whole, as the agent did: cut at 1,500
+# characters, the evaluator rejected a correct price three times as "not in the tool
+# result" (it was, past the cut). This only guards against a pathological result.
+TOOL_RESULT_CHARS = 60_000
 
 
 @dataclass
@@ -220,6 +223,7 @@ class ConversationAgent:
             else settings()["max_eval_rounds"]
         self.specialist: TurnSpec | None = None
         self.focus: dict[str, str] | None = None  # controller's assignment per agent id
+        self.aggregations = 0  # aggregator calls so far: rotates the order proposals are shown in
         # Chain notes are refreshed when the customer says something new, not after
         # every tool result: that halves the chain's calls without changing what it knows.
         self.notes: str | None = None
@@ -300,19 +304,27 @@ class ConversationAgent:
         chosen = max(drafts, key=lambda d: counts[d.signature()])  # max keeps the first on ties
         reason = f"{counts[chosen.signature()]} of {len(drafts)} agents proposed this"
         if self.aggregator and len(counts) > 1:
-            proposals = "\n".join(f"{i}. {d.spec.node.name}: {d.describe()}" for i, d in enumerate(drafts, 1))
+            # Rotate which agent's proposal is listed first, turn by turn: an LLM judge
+            # leans toward the first option (on a τ check it chose proposal 1 in 18 of 23
+            # turns, always the same agent), so position must not line up with an agent.
+            # Proposals are shown unnamed for the same reason.
+            shift = self.aggregations % len(drafts)
+            self.aggregations += 1
+            shown = drafts[shift:] + drafts[:shift]
+            proposals = "\n".join(f"{i}. {d.describe()}" for i, d in enumerate(shown, 1))
             data, agg_step = self._ask(
                 self.aggregator, "aggregator", self._system(self.aggregator, AGGREGATOR_TASK),
                 f"{self._transcript(wire)}\n\nProposals for the next step:\n{proposals}",
-                decision_extra={"proposals": [d.describe() for d in drafts]},
+                decision_extra={"proposals": [f"{d.spec.node.name}: {d.describe()}" for d in shown]},
             )
             try:
                 pick = int(data.get("choose"))
-                if 1 <= pick <= len(drafts):
-                    chosen, reason = drafts[pick - 1], str(data.get("reason") or "")
+                if 1 <= pick <= len(shown):
+                    chosen, reason = shown[pick - 1], str(data.get("reason") or "")
             except (TypeError, ValueError):
                 reason += " (the aggregator's choice could not be read)"
-            agg_step.decision.update({"chosen": chosen.spec.node.name, "reason": reason})
+            agg_step.decision.update({"chosen": chosen.spec.node.name, "reason": reason,
+                                      "position": shown.index(chosen) + 1})
         for d in drafts:
             d.step.decision = {"proposal": True, "chosen": d is chosen,
                                **({"reason": reason} if d is chosen else {})}

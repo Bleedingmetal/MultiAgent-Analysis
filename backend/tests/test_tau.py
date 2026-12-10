@@ -214,6 +214,24 @@ class MultiAgentTurnTests(unittest.TestCase):
         # Only the chosen proposal waits for the store's answer
         self.assertEqual(set(agent.trace.pending), {"call_find_user_id_by_name_zip"})
 
+    def test_aggregator_sees_proposals_unnamed_and_in_rotating_order(self):
+        nodes = [gpt_node("a", "Agent A"), gpt_node("b", "Agent B", order=1), gpt_node("g", "Aggregator", "aggregator", 2)]
+        model = ScriptedModel([text("A says hi"), text("B says hi"), text('{"choose": 1}'),
+                               text("A again"), text("B again"), text('{"choose": 1}')])
+        with mock.patch.object(conv, "chat_turn", model):
+            agent = ConversationAgent(config("parallelization", nodes), "policy", mode="pipeline", meter=spend_guard.RunMeter())
+            first = agent.respond([{"role": "user", "content": "hi"}], TOOLS)
+            second = agent.respond([{"role": "user", "content": "hi"}, {"role": "assistant", "content": first.text},
+                                    {"role": "user", "content": "and?"}], TOOLS)
+        # "choose 1" picks a different agent each turn: position does not stand for an agent
+        self.assertEqual((first.step.node_id, second.step.node_id), ("a", "b"))
+        self.assertNotIn("Agent A", model.calls[2]["messages"][0]["content"])
+
+    def test_reviewers_see_tool_results_whole(self):
+        long = "x" * 5000 + " price 271.89"
+        transcript = ConversationAgent._transcript([{"role": "tool", "tool_call_id": "t", "content": long}])
+        self.assertIn("271.89", transcript)
+
     def test_parallel_without_an_aggregator_takes_the_most_common_proposal(self):
         nodes = [gpt_node("c", "Parallel Controller", "parallel-controller"),
                  gpt_node("a", "A", order=1), gpt_node("b", "B", order=2), gpt_node("d", "D", order=3)]
