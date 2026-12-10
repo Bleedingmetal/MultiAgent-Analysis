@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "id": "b7e5431c-49bd-446c-b14b-06fd69aa5ff0",
+  "name": "FinQA Single Agent",
+  "architecture": "single-agent",
+  "createdAt": "2026-12-04T00:48:21.988Z",
+  "updatedAt": "2026-12-10T19:21:20.921974+00:00",
+  "layers": [
+    {
+      "id": "input",
+      "name": "Input",
+      "type": "input",
+      "order": 0
+    },
+    {
+      "id": "agents",
+      "name": "Agent",
+      "type": "agents",
+      "order": 1
+    },
+    {
+      "id": "output",
+      "name": "Output",
+      "type": "output",
+      "order": 2
+    }
+  ],
+  "nodes": [
+    {
+      "id": "prompt",
+      "name": "Task input",
+      "type": "input",
+      "layerId": "input",
+      "order": 0
+    },
+    {
+      "id": "final-answer",
+      "name": "Final Answer",
+      "type": "output",
+      "layerId": "output",
+      "order": 0
+    },
+    {
+      "id": "f7cd1780-c0e0-4855-a2bc-1453d21a68c5",
+      "name": "Claude Agent",
+      "type": "model",
+      "layerId": "agents",
+      "order": 0,
+      "metadata": {},
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      }
+    }
+  ],
+  "edges": []
+}

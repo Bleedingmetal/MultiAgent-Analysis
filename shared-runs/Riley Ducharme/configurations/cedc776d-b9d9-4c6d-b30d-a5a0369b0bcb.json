@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "id": "cedc776d-b9d9-4c6d-b30d-a5a0369b0bcb",
+  "name": "parallel test",
+  "architecture": "parallelization",
+  "createdAt": "2026-11-22T20:12:36.240Z",
+  "updatedAt": "2026-12-10T19:21:20.958200+00:00",
+  "layers": [
+    {
+      "id": "input",
+      "name": "Input",
+      "type": "input",
+      "order": 0
+    },
+    {
+      "id": "orchestration",
+      "name": "Orchestration",
+      "type": "orchestration",
+      "order": 1
+    },
+    {
+      "id": "agents",
+      "name": "Parallel Agents",
+      "type": "agents",
+      "order": 2
+    },
+    {
+      "id": "aggregation",
+      "name": "Aggregation",
+      "type": "aggregation",
+      "order": 3
+    },
+    {
+      "id": "output",
+      "name": "Output",
+      "type": "output",
+      "order": 4
+    }
+  ],
+  "nodes": [
+    {
+      "id": "prompt",
+      "name": "Task input",
+      "type": "input",
+      "layerId": "input",
+      "order": 0
+    },
+    {
+      "id": "parallel-controller",
+      "name": "Parallel Controller",
+      "type": "parallel-controller",
+      "layerId": "orchestration",
+      "order": 0
+    },
+    {
+      "id": "parallel-1",
+      "name": "GPT Agent",
+      "type": "model",
+      "layerId": "agents",
+      "order": 0,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "metadata": {
+        "role": "Parallel Worker"
+      }
+    },
+    {
+      "id": "parallel-2",
+      "name": "Claude Agent",
+      "type": "model",
+      "layerId": "agents",
+      "order": 1,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "metadata": {
+        "role": "Parallel Worker"
+      }
+    },
+    {
+      "id": "aggregator",
+      "name": "Aggregator",
+      "type": "aggregator",
+      "layerId": "aggregation",
+      "order": 0
+    },
+    {
+      "id": "final-answer",
+      "name": "Final Answer",
+      "type": "output",
+      "layerId": "output",
+      "order": 0
+    }
+  ],
+  "edges": [
+    {
+      "id": "prompt-parallel-controller",
+      "source": "prompt",
+      "target": "parallel-controller"
+    },
+    {
+      "id": "parallel-controller-parallel-1",
+      "source": "parallel-controller",
+      "target": "parallel-1"
+    },
+    {
+      "id": "parallel-controller-parallel-2",
+      "source": "parallel-controller",
+      "target": "parallel-2"
+    },
+    {
+      "id": "parallel-1-aggregator",
+      "source": "parallel-1",
+      "target": "aggregator"
+    },
+    {
+      "id": "parallel-2-aggregator",
+      "source": "parallel-2",
+      "target": "aggregator"
+    },
+    {
+      "id": "aggregator-final-answer",
+      "source": "aggregator",
+      "target": "final-answer"
+    }
+  ]
+}

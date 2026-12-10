@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "id": "8e4a299a-b89a-4239-a69e-19d10a0eb77f",
+  "name": "T2 Chat Agent",
+  "architecture": "prompt-chaining",
+  "createdAt": "2026-12-02T18:39:19.602Z",
+  "updatedAt": "2026-12-10T19:21:20.954697+00:00",
+  "layers": [
+    {
+      "id": "input",
+      "name": "Input",
+      "type": "input",
+      "order": 0
+    },
+    {
+      "id": "agents",
+      "name": "Agent Chain",
+      "type": "agents",
+      "order": 1
+    },
+    {
+      "id": "output",
+      "name": "Output",
+      "type": "output",
+      "order": 2
+    }
+  ],
+  "nodes": [
+    {
+      "id": "prompt",
+      "name": "Task input",
+      "type": "input",
+      "layerId": "input",
+      "order": 0
+    },
+    {
+      "id": "chain-1",
+      "name": "Customer Service Agent",
+      "type": "model",
+      "layerId": "agents",
+      "order": 0,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "promptStep": {
+        "role": "customer-service-agent",
+        "objective": "Understand the customer's request, check it against the retail policy, and decide which action, if any, to take.",
+        "instructions": "Identify the customer by email, or by name and zip code, before anything else. Ask a short question if an order, item, or payment method is unclear. Do not guess ids or details. Decline requests the policy does not allow, without opinions or recommendations. Before any cancel, modify, return, or exchange, state the full details and get an explicit yes from the customer. Pass the Retail Operations Agent the action, order id, item ids, payment method, and whether the customer confirmed.",
+        "promptTemplate": "Your role in this sequential chain of agents: {{role}}.\n\nObjective: {{objective}}\n\n{{instructions}}\n\n{{output_requirements}}",
+        "inputs": {
+          "task": true,
+          "previousOutputs": "last"
+        },
+        "outputFormat": "text"
+      },
+      "metadata": {
+        "role": "customer-service-agent",
+        "instructions": "Identify the customer by email, or by name and zip code, before anything else. Ask a short question if an order, item, or payment method is unclear. Do not guess ids or details. Decline requests the policy does not allow, without opinions or recommendations. Before any cancel, modify, return, or exchange, state the full details and get an explicit yes from the customer. Pass the Retail Operations Agent the action, order id, item ids, payment method, and whether the customer confirmed."
+      }
+    },
+    {
+      "id": "chain-2",
+      "name": "Retail Operations Agent",
+      "type": "model",
+      "layerId": "agents",
+      "order": 1,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "promptStep": {
+        "role": "retail-operations-agent",
+        "objective": "Carry out the decided action by calling the right retail tools with exact arguments, and report what they returned.",
+        "instructions": "Look up the user, order, and items first; take every id from a tool result or the customer. Match the tool to the order status: pending orders can be cancelled or modified, delivered orders returned or exchanged. Change an order only after the customer has confirmed. Modify and exchange work once per order, so include every item in one call. Make one tool call at a time. If something is missing or a tool errors, say so instead of guessing. Report which tools you called and what each returned.",
+        "promptTemplate": "Your role in this sequential chain of agents: {{role}}.\n\nObjective: {{objective}}\n\n{{instructions}}\n\n{{output_requirements}}",
+        "inputs": {
+          "task": true,
+          "previousOutputs": "last"
+        },
+        "outputFormat": "text"
+      },
+      "metadata": {
+        "role": "retail-operations-agent",
+        "instructions": "Look up the user, order, and items first; take every id from a tool result or the customer. Match the tool to the order status: pending orders can be cancelled or modified, delivered orders returned or exchanged. Change an order only after the customer has confirmed. Modify and exchange work once per order, so include every item in one call. Make one tool call at a time. If something is missing or a tool errors, say so instead of guessing. Report which tools you called and what each returned."
+      }
+    },
+    {
+      "id": "final-answer",
+      "name": "Final Answer",
+      "type": "output",
+      "layerId": "output",
+      "order": 0
+    }
+  ],
+  "edges": [
+    {
+      "id": "prompt-chain-1",
+      "source": "prompt",
+      "target": "chain-1"
+    },
+    {
+      "id": "chain-1-chain-2",
+      "source": "chain-1",
+      "target": "chain-2"
+    },
+    {
+      "id": "chain-2-final-answer",
+      "source": "chain-2",
+      "target": "final-answer"
+    }
+  ]
+}

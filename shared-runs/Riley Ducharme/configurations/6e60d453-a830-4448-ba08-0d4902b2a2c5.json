@@ -1,0 +1,191 @@
+{
+  "version": 1,
+  "id": "6e60d453-a830-4448-ba08-0d4902b2a2c5",
+  "name": "FinQA Routing",
+  "architecture": "routing",
+  "createdAt": "2026-12-03T20:36:15.909Z",
+  "updatedAt": "2026-12-10T19:21:20.948528+00:00",
+  "layers": [
+    {
+      "id": "input",
+      "name": "Input",
+      "type": "input",
+      "order": 0
+    },
+    {
+      "id": "orchestration",
+      "name": "Orchestration",
+      "type": "orchestration",
+      "order": 1
+    },
+    {
+      "id": "agents",
+      "name": "Agents",
+      "type": "agents",
+      "order": 2
+    },
+    {
+      "id": "output",
+      "name": "Output",
+      "type": "output",
+      "order": 3
+    }
+  ],
+  "nodes": [
+    {
+      "id": "prompt",
+      "name": "Task input",
+      "type": "input",
+      "layerId": "input",
+      "order": 0
+    },
+    {
+      "id": "router",
+      "name": "Router",
+      "type": "router",
+      "layerId": "orchestration",
+      "order": 0,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.2
+      },
+      "routerSettings": {
+        "instructions": "Read the task and the route catalog. Pick exactly one route id that best matches the task. Do not solve the task.",
+        "promptTemplate": "You are a routing agent. Your only job is to choose which specialist should handle the incoming task.\nYou must not answer the task yourself.\n\n{{instructions}}\n\n{{output_requirements}}",
+        "fallbackRouteId": ""
+      }
+    },
+    {
+      "id": "route-researcher",
+      "name": "Researcher",
+      "type": "model",
+      "layerId": "agents",
+      "order": 0,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "promptStep": {
+        "role": "researcher",
+        "objective": "Extract the facts, figures, and evidence needed to answer the task. Do not invent values.",
+        "instructions": "Work only from the provided inputs. Quote quantities with their units. Note anything that is missing or ambiguous.",
+        "promptTemplate": "Your role in this sequential chain of agents: {{role}}.\n\nObjective: {{objective}}\n\n{{instructions}}\n\n{{output_requirements}}",
+        "inputs": {
+          "task": true,
+          "previousOutputs": "none"
+        },
+        "outputFormat": "text",
+        "routeId": "researcher",
+        "routeDescription": "Select when the task is mainly about finding facts, quotes, evidence, or extracting information from provided context. Objective: Extract the facts, figures, and evidence needed to answer the task. Do not invent values. Specialist name: Researcher"
+      },
+      "metadata": {
+        "role": "Researcher"
+      }
+    },
+    {
+      "id": "route-analyst",
+      "name": "Analyst",
+      "type": "model",
+      "layerId": "agents",
+      "order": 1,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "promptStep": {
+        "role": "analyst",
+        "objective": "Use the extracted evidence to compute or derive the answer required by the task.",
+        "instructions": "Show each calculation as `expression = result`. Do not introduce facts that were not in the inputs.",
+        "promptTemplate": "Your role in this sequential chain of agents: {{role}}.\n\nObjective: {{objective}}\n\n{{instructions}}\n\n{{output_requirements}}",
+        "inputs": {
+          "task": true,
+          "previousOutputs": "none"
+        },
+        "outputFormat": "text",
+        "routeId": "analyst",
+        "routeDescription": "Select when the task requires calculations, numeric reasoning, comparisons, or deriving an answer from evidence. Objective: Use the extracted evidence to compute or derive the answer required by the task. Specialist name: Analyst"
+      },
+      "metadata": {
+        "role": "Analyst"
+      }
+    },
+    {
+      "id": "route-verifier",
+      "name": "Verifier",
+      "type": "model",
+      "layerId": "agents",
+      "order": 2,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "promptStep": {
+        "role": "verifier",
+        "objective": "Check the previous agent's work and produce the final answer to the original task.",
+        "instructions": "Confirm or correct the calculations. If something is unsupported, say so. Keep the final answer concise.",
+        "promptTemplate": "Your role in this sequential chain of agents: {{role}}.\n\nObjective: {{objective}}\n\n{{instructions}}\n\n{{output_requirements}}",
+        "inputs": {
+          "task": true,
+          "previousOutputs": "none"
+        },
+        "outputFormat": "text",
+        "routeId": "verifier",
+        "routeDescription": "Select when the task is to check work, confirm correctness, or produce a final validated answer. Objective: Check the previous agent's work and produce the final answer to the original task. Specialist name: Verifier"
+      },
+      "metadata": {
+        "role": "Verifier"
+      }
+    },
+    {
+      "id": "final-answer",
+      "name": "Final Answer",
+      "type": "output",
+      "layerId": "output",
+      "order": 0
+    }
+  ],
+  "edges": [
+    {
+      "id": "prompt-router",
+      "source": "prompt",
+      "target": "router"
+    },
+    {
+      "id": "router-route-researcher",
+      "source": "router",
+      "target": "route-researcher",
+      "label": "Researcher"
+    },
+    {
+      "id": "route-researcher-final-answer",
+      "source": "route-researcher",
+      "target": "final-answer"
+    },
+    {
+      "id": "router-route-analyst",
+      "source": "router",
+      "target": "route-analyst",
+      "label": "Analyst"
+    },
+    {
+      "id": "route-analyst-final-answer",
+      "source": "route-analyst",
+      "target": "final-answer"
+    },
+    {
+      "id": "router-route-verifier",
+      "source": "router",
+      "target": "route-verifier",
+      "label": "Verifier"
+    },
+    {
+      "id": "route-verifier-final-answer",
+      "source": "route-verifier",
+      "target": "final-answer"
+    }
+  ]
+}

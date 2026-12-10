@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "id": "7f383cea-e56a-4e81-8f14-fe08f6061c39",
+  "name": "FinQA Parallel Claude",
+  "architecture": "parallelization",
+  "createdAt": "2026-12-03T23:40:15.131Z",
+  "updatedAt": "2026-12-10T19:21:20.945750+00:00",
+  "layers": [
+    {
+      "id": "input",
+      "name": "Input",
+      "type": "input",
+      "order": 0
+    },
+    {
+      "id": "orchestration",
+      "name": "Orchestration",
+      "type": "orchestration",
+      "order": 1
+    },
+    {
+      "id": "agents",
+      "name": "Parallel Agents",
+      "type": "agents",
+      "order": 2
+    },
+    {
+      "id": "aggregation",
+      "name": "Aggregation",
+      "type": "aggregation",
+      "order": 3
+    },
+    {
+      "id": "output",
+      "name": "Output",
+      "type": "output",
+      "order": 4
+    }
+  ],
+  "nodes": [
+    {
+      "id": "prompt",
+      "name": "Task input",
+      "type": "input",
+      "layerId": "input",
+      "order": 0
+    },
+    {
+      "id": "parallel-controller",
+      "name": "Parallel Controller",
+      "type": "parallel-controller",
+      "layerId": "orchestration",
+      "order": 0
+    },
+    {
+      "id": "parallel-2",
+      "name": "Claude Agent",
+      "type": "model",
+      "layerId": "agents",
+      "order": 0,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "metadata": {
+        "role": "Parallel Worker"
+      }
+    },
+    {
+      "id": "aggregator",
+      "name": "Aggregator",
+      "type": "aggregator",
+      "layerId": "aggregation",
+      "order": 0
+    },
+    {
+      "id": "final-answer",
+      "name": "Final Answer",
+      "type": "output",
+      "layerId": "output",
+      "order": 0
+    },
+    {
+      "id": "e3343c47-c0ef-41f0-8259-8dbdf1db0f22",
+      "name": "Claude Agent",
+      "type": "model",
+      "layerId": "agents",
+      "order": 1,
+      "metadata": {},
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      }
+    },
+    {
+      "id": "420bc0b6-0c36-4397-9fc6-46f843f7160d",
+      "name": "Claude Agent",
+      "type": "model",
+      "layerId": "agents",
+      "order": 2,
+      "metadata": {},
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "prompt-parallel-controller",
+      "source": "prompt",
+      "target": "parallel-controller"
+    },
+    {
+      "id": "parallel-controller-parallel-2",
+      "source": "parallel-controller",
+      "target": "parallel-2"
+    },
+    {
+      "id": "parallel-2-aggregator",
+      "source": "parallel-2",
+      "target": "aggregator"
+    },
+    {
+      "id": "aggregator-final-answer",
+      "source": "aggregator",
+      "target": "final-answer"
+    }
+  ]
+}

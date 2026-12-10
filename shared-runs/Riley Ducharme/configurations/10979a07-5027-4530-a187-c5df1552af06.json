@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "id": "10979a07-5027-4530-a187-c5df1552af06",
+  "name": "FAB Haiku Single",
+  "architecture": "single-agent",
+  "createdAt": "2026-12-10T19:21:29.464Z",
+  "updatedAt": "2026-12-10T19:21:47.268038+00:00",
+  "layers": [
+    {
+      "id": "input",
+      "name": "Input",
+      "type": "input",
+      "order": 0
+    },
+    {
+      "id": "agents",
+      "name": "Agent",
+      "type": "agents",
+      "order": 1
+    },
+    {
+      "id": "output",
+      "name": "Output",
+      "type": "output",
+      "order": 2
+    }
+  ],
+  "nodes": [
+    {
+      "id": "prompt",
+      "name": "Task input",
+      "type": "input",
+      "layerId": "input",
+      "order": 0
+    },
+    {
+      "id": "agent-1",
+      "name": "Claude Agent",
+      "type": "model",
+      "layerId": "agents",
+      "order": 0,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "metadata": {
+        "role": "Primary Agent"
+      }
+    },
+    {
+      "id": "final-answer",
+      "name": "Final Answer",
+      "type": "output",
+      "layerId": "output",
+      "order": 0
+    }
+  ],
+  "edges": [
+    {
+      "id": "prompt-agent-1",
+      "source": "prompt",
+      "target": "agent-1"
+    },
+    {
+      "id": "agent-1-final-answer",
+      "source": "agent-1",
+      "target": "final-answer"
+    }
+  ]
+}

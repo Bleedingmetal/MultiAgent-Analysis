@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "id": "b0f811a2-0f19-48a7-bf48-6c6ce69ffe0a",
+  "name": "FAB Single",
+  "architecture": "single-agent",
+  "createdAt": "2026-11-30T17:58:11.338Z",
+  "updatedAt": "2026-12-10T19:21:20.956371+00:00",
+  "layers": [
+    {
+      "id": "input",
+      "name": "Input",
+      "type": "input",
+      "order": 0
+    },
+    {
+      "id": "agents",
+      "name": "Agent",
+      "type": "agents",
+      "order": 1
+    },
+    {
+      "id": "output",
+      "name": "Output",
+      "type": "output",
+      "order": 2
+    }
+  ],
+  "nodes": [
+    {
+      "id": "prompt",
+      "name": "Task input",
+      "type": "input",
+      "layerId": "input",
+      "order": 0
+    },
+    {
+      "id": "agent-1",
+      "name": "Claude Agent",
+      "type": "model",
+      "layerId": "agents",
+      "order": 0,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "metadata": {
+        "role": "Primary Agent"
+      }
+    },
+    {
+      "id": "final-answer",
+      "name": "Final Answer",
+      "type": "output",
+      "layerId": "output",
+      "order": 0
+    }
+  ],
+  "edges": [
+    {
+      "id": "prompt-agent-1",
+      "source": "prompt",
+      "target": "agent-1"
+    },
+    {
+      "id": "agent-1-final-answer",
+      "source": "agent-1",
+      "target": "final-answer"
+    }
+  ]
+}

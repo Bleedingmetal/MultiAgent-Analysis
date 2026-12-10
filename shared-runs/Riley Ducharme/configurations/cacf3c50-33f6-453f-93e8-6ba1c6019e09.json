@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "id": "cacf3c50-33f6-453f-93e8-6ba1c6019e09",
+  "name": "FAB Haiku Evaluator",
+  "architecture": "evaluator-optimizer",
+  "createdAt": "2026-12-10T20:15:37.045Z",
+  "updatedAt": "2026-12-10T20:16:15.370232+00:00",
+  "layers": [
+    {
+      "id": "input",
+      "name": "Input",
+      "type": "input",
+      "order": 0
+    },
+    {
+      "id": "agents",
+      "name": "Generator / Evaluator",
+      "type": "agents",
+      "order": 1
+    },
+    {
+      "id": "output",
+      "name": "Output",
+      "type": "output",
+      "order": 2
+    }
+  ],
+  "nodes": [
+    {
+      "id": "prompt",
+      "name": "Task input",
+      "type": "input",
+      "layerId": "input",
+      "order": 0
+    },
+    {
+      "id": "generator",
+      "name": "Generator",
+      "type": "model",
+      "layerId": "agents",
+      "order": 0,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "metadata": {
+        "role": "Generator"
+      }
+    },
+    {
+      "id": "evaluator",
+      "name": "Evaluator",
+      "type": "evaluator",
+      "layerId": "agents",
+      "order": 1
+    },
+    {
+      "id": "final-answer",
+      "name": "Final Answer",
+      "type": "output",
+      "layerId": "output",
+      "order": 0
+    }
+  ],
+  "edges": [
+    {
+      "id": "prompt-generator",
+      "source": "prompt",
+      "target": "generator"
+    },
+    {
+      "id": "generator-evaluator",
+      "source": "generator",
+      "target": "evaluator",
+      "label": "Candidate"
+    },
+    {
+      "id": "evaluator-generator",
+      "source": "evaluator",
+      "target": "generator",
+      "label": "Feedback"
+    },
+    {
+      "id": "evaluator-final-answer",
+      "source": "evaluator",
+      "target": "final-answer",
+      "label": "Accepted"
+    }
+  ]
+}

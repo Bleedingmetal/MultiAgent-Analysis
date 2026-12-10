@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "id": "32991fac-d9b6-4643-950a-04e484120082",
+  "name": "FinQA Evaluator",
+  "architecture": "evaluator-optimizer",
+  "createdAt": "2026-12-04T00:00:43.208Z",
+  "updatedAt": "2026-12-10T19:21:20.932127+00:00",
+  "layers": [
+    {
+      "id": "input",
+      "name": "Input",
+      "type": "input",
+      "order": 0
+    },
+    {
+      "id": "agents",
+      "name": "Generator / Evaluator",
+      "type": "agents",
+      "order": 1
+    },
+    {
+      "id": "output",
+      "name": "Output",
+      "type": "output",
+      "order": 2
+    }
+  ],
+  "nodes": [
+    {
+      "id": "prompt",
+      "name": "Task input",
+      "type": "input",
+      "layerId": "input",
+      "order": 0
+    },
+    {
+      "id": "final-answer",
+      "name": "Final Answer",
+      "type": "output",
+      "layerId": "output",
+      "order": 0
+    },
+    {
+      "id": "b8128c57-155f-4d39-a648-1d5db5fc129e",
+      "name": "Claude Agent",
+      "type": "model",
+      "layerId": "agents",
+      "order": 0,
+      "metadata": {},
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      }
+    },
+    {
+      "id": "d19b35ea-358f-4f34-97ac-e42ed50b608d",
+      "name": "Evaluator",
+      "type": "evaluator",
+      "layerId": "agents",
+      "order": 1,
+      "metadata": {}
+    }
+  ],
+  "edges": []
+}

@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "id": "dfd97ae8-a87f-4478-9e13-9698c9390569",
+  "name": "FAB",
+  "architecture": "prompt-chaining",
+  "createdAt": "2026-11-22T20:08:05.943Z",
+  "updatedAt": "2026-12-10T19:21:20.959807+00:00",
+  "layers": [
+    {
+      "id": "input",
+      "name": "Input",
+      "type": "input",
+      "order": 0
+    },
+    {
+      "id": "agents",
+      "name": "Agent Chain",
+      "type": "agents",
+      "order": 1
+    },
+    {
+      "id": "output",
+      "name": "Output",
+      "type": "output",
+      "order": 2
+    }
+  ],
+  "nodes": [
+    {
+      "id": "prompt",
+      "name": "Task input",
+      "type": "input",
+      "layerId": "input",
+      "order": 0
+    },
+    {
+      "id": "chain-1",
+      "name": "Researcher",
+      "type": "model",
+      "layerId": "agents",
+      "order": 0,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "promptStep": {
+        "role": "researcher",
+        "objective": "Extract the facts, figures, and evidence needed to answer the task. Do not invent values.",
+        "instructions": "Work only from the provided inputs. Quote quantities with their units. Note anything that is missing or ambiguous.",
+        "promptTemplate": "Your role in this sequential chain of agents: {{role}}.\n\nObjective: {{objective}}\n\n{{instructions}}\n\n{{output_requirements}}",
+        "inputs": {
+          "task": true,
+          "previousOutputs": "last"
+        },
+        "outputFormat": "structured"
+      },
+      "metadata": {
+        "role": "Researcher"
+      }
+    },
+    {
+      "id": "chain-2",
+      "name": "Analyst",
+      "type": "model",
+      "layerId": "agents",
+      "order": 1,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "promptStep": {
+        "role": "analyst",
+        "objective": "Use the extracted evidence to compute or derive the answer required by the task.",
+        "instructions": "Show each calculation as `expression = result`. Do not introduce facts that were not in the inputs.",
+        "promptTemplate": "Your role in this sequential chain of agents: {{role}}.\n\nObjective: {{objective}}\n\n{{instructions}}\n\n{{output_requirements}}",
+        "inputs": {
+          "task": true,
+          "previousOutputs": "last"
+        },
+        "outputFormat": "structured"
+      },
+      "metadata": {
+        "role": "Analyst"
+      }
+    },
+    {
+      "id": "chain-3",
+      "name": "Verifier",
+      "type": "model",
+      "layerId": "agents",
+      "order": 2,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "promptStep": {
+        "role": "verifier",
+        "objective": "Check the previous agent's work and produce the final answer to the original task.",
+        "instructions": "Confirm or correct the calculations. If something is unsupported, say so. Keep the final answer concise.",
+        "promptTemplate": "Your role in this sequential chain of agents: {{role}}.\n\nObjective: {{objective}}\n\n{{instructions}}\n\n{{output_requirements}}",
+        "inputs": {
+          "task": true,
+          "previousOutputs": "last"
+        },
+        "outputFormat": "text"
+      },
+      "metadata": {
+        "role": "Verifier"
+      }
+    },
+    {
+      "id": "final-answer",
+      "name": "Final Answer",
+      "type": "output",
+      "layerId": "output",
+      "order": 0
+    }
+  ],
+  "edges": [
+    {
+      "id": "prompt-chain-1",
+      "source": "prompt",
+      "target": "chain-1"
+    },
+    {
+      "id": "chain-1-chain-2",
+      "source": "chain-1",
+      "target": "chain-2"
+    },
+    {
+      "id": "chain-2-chain-3",
+      "source": "chain-2",
+      "target": "chain-3"
+    },
+    {
+      "id": "chain-3-final-answer",
+      "source": "chain-3",
+      "target": "final-answer"
+    }
+  ]
+}

@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "id": "7af46f61-54c8-40ac-9c02-da3b537ae68b",
+  "name": "FinQA Autonomous",
+  "architecture": "autonomous-agent",
+  "createdAt": "2026-12-04T00:23:42.192Z",
+  "updatedAt": "2026-12-10T19:21:20.927254+00:00",
+  "layers": [
+    {
+      "id": "input",
+      "name": "Input",
+      "type": "input",
+      "order": 0
+    },
+    {
+      "id": "agents",
+      "name": "Autonomous Agent",
+      "type": "agents",
+      "order": 1
+    },
+    {
+      "id": "tools",
+      "name": "Tools",
+      "type": "tools",
+      "order": 2
+    },
+    {
+      "id": "output",
+      "name": "Output",
+      "type": "output",
+      "order": 3
+    }
+  ],
+  "nodes": [
+    {
+      "id": "prompt",
+      "name": "Task input",
+      "type": "input",
+      "layerId": "input",
+      "order": 0
+    },
+    {
+      "id": "autonomous-agent",
+      "name": "Autonomous Agent",
+      "type": "model",
+      "layerId": "agents",
+      "order": 0,
+      "modelSettings": {
+        "provider": "anthropic",
+        "model": "claude-haiku-5-5",
+        "temperature": 0.5
+      },
+      "metadata": {
+        "role": "Autonomous Agent"
+      }
+    },
+    {
+      "id": "tool-1",
+      "name": "Calculator",
+      "type": "tool",
+      "layerId": "tools",
+      "order": 0,
+      "metadata": {
+        "tool": "calculator"
+      }
+    },
+    {
+      "id": "tool-2",
+      "name": "Context Search",
+      "type": "tool",
+      "layerId": "tools",
+      "order": 1,
+      "metadata": {
+        "tool": "context_search"
+      }
+    },
+    {
+      "id": "final-answer",
+      "name": "Final Answer",
+      "type": "output",
+      "layerId": "output",
+      "order": 0
+    }
+  ],
+  "edges": [
+    {
+      "id": "prompt-autonomous-agent",
+      "source": "prompt",
+      "target": "autonomous-agent"
+    },
+    {
+      "id": "autonomous-agent-tool-1",
+      "source": "autonomous-agent",
+      "target": "tool-1",
+      "label": "Tool Call"
+    },
+    {
+      "id": "autonomous-agent-tool-2",
+      "source": "autonomous-agent",
+      "target": "tool-2",
+      "label": "Tool Call"
+    },
+    {
+      "id": "tool-1-autonomous-agent",
+      "source": "tool-1",
+      "target": "autonomous-agent",
+      "label": "Result"
+    },
+    {
+      "id": "tool-2-autonomous-agent",
+      "source": "tool-2",
+      "target": "autonomous-agent",
+      "label": "Result"
+    },
+    {
+      "id": "autonomous-agent-final-answer",
+      "source": "autonomous-agent",
+      "target": "final-answer"
+    }
+  ]
+}
